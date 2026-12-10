@@ -26,15 +26,22 @@ object EditProtection {
 
 @Composable
 fun EditProtectionDialog(settings: AppSettings, onDismiss: () -> Unit, onUnlock: () -> Unit) {
+    var dialogInput by remember { mutableStateOf<EditorInput?>(null) }
     val challenge = remember { MathChallenge.random() }
     var answer by remember { mutableStateOf("") }
     var incorrect by remember { mutableStateOf(false) }
     val pin = settings.editProtectionType == EditProtectionType.PIN
     val input = pin || settings.editProtectionType == EditProtectionType.MATH
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { dialogInput?.dismiss(); onDismiss() },
+        modifier = dialogInput?.outsideTouchModifier() ?: Modifier,
         title = { Text("Vain aikuiselle") },
         text = {
+            val editorInput = rememberEditorInput()
+            DisposableEffect(editorInput) {
+                dialogInput = editorInput
+                onDispose { dialogInput = null }
+            }
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(if (pin) "Kirjoita PIN-koodi." else if (input)
                     "Laske ${challenge.first} × ${challenge.second}." else "Siirrytäänkö muokkaustilaan?")
@@ -42,7 +49,11 @@ fun EditProtectionDialog(settings: AppSettings, onDismiss: () -> Unit, onUnlock:
                     answer, { answer = it.filter { char -> char in '0'..'9' }; incorrect = false },
                     label = { Text(if (pin) "PIN-koodi" else "Vastaus") },
                     singleLine = true, isError = incorrect,
-                    keyboardOptions = KeyboardOptions(keyboardType = if (pin) KeyboardType.NumberPassword else KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth().then(editorInput.fieldModifier()),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (pin) KeyboardType.NumberPassword else KeyboardType.Number,
+                        imeAction = ImeAction.Done),
+                    keyboardActions = editorInput.keyboardActions,
                     visualTransformation = if (pin) PasswordVisualTransformation() else VisualTransformation.None,
                 )
                 if (incorrect) Text("Vastaus ei ole oikein. Yritä uudelleen.", color = MaterialTheme.colorScheme.error)
@@ -50,9 +61,10 @@ fun EditProtectionDialog(settings: AppSettings, onDismiss: () -> Unit, onUnlock:
         },
         confirmButton = {
             TextButton({
+                dialogInput?.dismiss()
                 if (EditProtection.accepts(settings, answer, challenge)) onUnlock() else incorrect = true
             }, Modifier.heightIn(min = 48.dp)) { Text("Avaa") }
         },
-        dismissButton = { TextButton(onDismiss, Modifier.heightIn(min = 48.dp)) { Text("Peruuta") } },
+        dismissButton = { TextButton({ dialogInput?.dismiss(); onDismiss() }, Modifier.heightIn(min = 48.dp)) { Text("Peruuta") } },
     )
 }

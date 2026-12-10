@@ -2,8 +2,10 @@ package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.edit
 
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.*
 import androidx.lifecycle.ViewModelProvider
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.AacApplication
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.MainActivity
@@ -141,5 +143,113 @@ class EditScreenTest {
         compose.onNodeWithText("Tekstivastine").assertTextContains("Keskeneräinen")
         compose.onNodeWithText("Peruuta", substring = false).performClick()
         compose.waitUntil { edit.uiState.value.drafts.isEmpty() }
+    }
+
+    @Test fun outsideTouchAndImeDoneClearTextFieldFocus() {
+        compose.onNodeWithContentDescription("Kuvakortti: Testikortti").performTouchInput { doubleClick() }
+        val name = compose.onNodeWithText("Tekstivastine")
+        name.performClick().assertIsFocused()
+        name.performImeAction()
+        name.assertIsNotFocused()
+        name.performClick().assertIsFocused()
+        compose.onNodeWithText("Äänivastine", substring = false).performScrollTo().performTouchInput { click() }
+        name.assertIsNotFocused()
+
+        name.performScrollTo().performClick().assertIsFocused()
+        compose.onNodeWithText("Symbolikirjasto").performScrollTo().performClick()
+        val search = compose.onNodeWithText("Hae symbolia")
+        search.performClick().assertIsFocused()
+        compose.onNodeWithText("Valitse symboli").performTouchInput { click() }
+        search.assertIsNotFocused()
+        search.performClick().performImeAction()
+        search.assertIsNotFocused()
+        compose.onNode(hasText("Peruuta", substring = false) and hasAnyAncestor(isDialog())).performClick()
+        name.assertIsNotFocused()
+        compose.onNodeWithText("Peruuta", substring = false).performClick()
+    }
+
+    @Test fun cropDialogSelectsImagesWithoutClosingAndOnlyResetsSelectedImage() {
+        compose.onNodeWithContentDescription("Kuvakortti: Testikortti").performTouchInput { doubleClick() }
+        compose.runOnIdle { edit.addImages(listOf("icon:water_drop", "icon:restaurant")) }
+        compose.onNodeWithText("Kohdista kuva").performScrollTo().performClick()
+        val inDialog = hasAnyAncestor(isDialog())
+        fun image(number: Int) = compose.onNode(hasContentDescription("Kuva $number / 2") and inDialog)
+        fun adjust(label: String, value: Float) {
+            compose.onNode(hasContentDescription(label) and inDialog).performScrollTo()
+                .performSemanticsAction(SemanticsActions.SetProgress) { it(value) }
+        }
+        image(1).assertIsSelected().assertWidthIsEqualTo(72.dp).assertHeightIsAtLeast(48.dp)
+        adjust("Kuvan suurennus", 1.8f)
+        adjust("Vaakakohdistus", .2f)
+        adjust("Pystykohdistus", -.3f)
+        val first = compose.runOnIdle { edit.uiState.value.draft!!.selectedImage!! }
+        compose.onNode(hasTestTag("editor-image-selector") and inDialog).performScrollTo()
+        image(2).performTouchInput { click() }
+        image(2).assertIsSelected()
+        adjust("Kuvan suurennus", 2.4f)
+        adjust("Vaakakohdistus", -.4f)
+        adjust("Pystykohdistus", .5f)
+        val second = compose.runOnIdle { edit.uiState.value.draft!!.selectedImage!! }
+
+        compose.onNode(hasTestTag("editor-image-selector") and inDialog).performScrollTo()
+        image(1).performClick().assertIsSelected()
+        compose.runOnIdle { assertEquals(first, edit.uiState.value.draft!!.selectedImage) }
+        compose.onNode(hasText("Nollaa kohdistus") and inDialog).performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(first.copy(scale = 1f, offsetX = 0f, offsetY = 0f), edit.uiState.value.draft!!.selectedImage)
+            assertEquals(second, edit.uiState.value.draft!!.images[1])
+        }
+        compose.onNodeWithText("Kuvan kohdistus", substring = false).assertIsDisplayed()
+        compose.onNodeWithText("OK", substring = false).performClick()
+        compose.onNodeWithTag("editor-image-selector").performScrollTo()
+        compose.onNodeWithContentDescription("Kuva 1 / 2").assertIsSelected()
+        compose.onNodeWithContentDescription("Kuva 2 / 2").performClick().assertIsSelected()
+        compose.onNodeWithText("Kohdista kuva").performScrollTo().performClick()
+        image(2).assertIsSelected()
+        compose.onNodeWithText("OK", substring = false).performClick()
+        compose.onNodeWithText("Peruuta", substring = false).performClick()
+    }
+
+    @Test fun creationButtonsHaveMatchingWidthsAndAccessibleHeightAndSpacing() {
+        compose.onNodeWithContentDescription("Lisää sisältöä").performClick()
+        val card = compose.onNodeWithText("Uusi kuvakortti")
+        val folder = compose.onNodeWithText("Uusi alikansio")
+        card.assertHeightIsAtLeast(56.dp)
+        folder.assertHeightIsAtLeast(56.dp).assertWidthIsEqualTo(card.getUnclippedBoundsInRoot().width)
+        assertTrue(folder.getUnclippedBoundsInRoot().top - card.getUnclippedBoundsInRoot().bottom >= 12.dp)
+        card.performClick()
+
+        val symbol = compose.onNodeWithText("Symbolikirjasto").performScrollTo()
+        symbol.assertHeightIsAtLeast(56.dp)
+        val width = symbol.getUnclippedBoundsInRoot().width
+        val height = symbol.getUnclippedBoundsInRoot().height
+        listOf("Galleria", "Kamera", "Kohdista kuva").forEach { label ->
+            compose.onNodeWithText(label).performScrollTo()
+                .assertWidthIsEqualTo(width).assertHeightIsEqualTo(height).assertHeightIsAtLeast(56.dp)
+        }
+        val cancel = compose.onNodeWithText("Peruuta", substring = false)
+        val back = compose.onNodeWithText("Takaisin", substring = false)
+        cancel.assertHeightIsAtLeast(56.dp)
+        back.assertHeightIsAtLeast(56.dp).assertWidthIsEqualTo(cancel.getUnclippedBoundsInRoot().width)
+        assertTrue(back.getUnclippedBoundsInRoot().left - cancel.getUnclippedBoundsInRoot().right >= 12.dp)
+        cancel.performClick()
+    }
+
+    @Test fun protectionDialogClearsItsOwnFocusOnOutsideTouchAndDone() {
+        compose.onNodeWithText("Poistu muokkaustilasta").performClick()
+        runBlocking {
+            repository.updateSettings { it.copy(editProtectionType = EditProtectionType.PIN, editPinCode = "0427") }
+        }
+        compose.waitUntil { usage.uiState.value.settings.editProtectionType == EditProtectionType.PIN }
+        compose.onNodeWithContentDescription("Avaa aikuisen lukitus").performClick()
+        val pin = compose.onNodeWithText("PIN-koodi", substring = false)
+        pin.performClick().assertIsFocused()
+        compose.onNodeWithText("Vain aikuiselle").performTouchInput { click() }
+        pin.assertIsNotFocused()
+        pin.performClick().performTextInput("0427")
+        pin.performImeAction()
+        pin.assertIsNotFocused()
+        compose.onNodeWithText("Avaa", substring = false).performClick()
+        compose.onNodeWithText("Muokkaustila", substring = false).assertIsDisplayed()
     }
 }

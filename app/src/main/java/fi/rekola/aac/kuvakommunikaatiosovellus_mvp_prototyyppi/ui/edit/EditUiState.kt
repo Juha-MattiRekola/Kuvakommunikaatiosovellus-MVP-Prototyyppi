@@ -10,6 +10,7 @@ data class ContentDraft(
     val folder: KansioEntity? = null,
     val images: List<KuvaresurssiEntity> = emptyList(),
     val audioDurationMs: Long = 0,
+    val selectedImageIndex: Int = 0,
 ) {
     init { require((card == null) != (folder == null)) }
     val label: String get() = card?.label ?: checkNotNull(folder).title
@@ -18,6 +19,7 @@ data class ContentDraft(
     val audioEndMs: Int get() = card?.audioEndMs ?: checkNotNull(folder).audioEndMs
     val bgColor: Int get() = card?.bgColor ?: checkNotNull(folder).bgColor
     val textColor: Int get() = card?.textColor ?: checkNotNull(folder).textColor
+    val selectedImage: KuvaresurssiEntity? get() = images.getOrNull(selectedImageIndex)
     fun withLabel(value: String) = copy(card = card?.copy(label = value), folder = folder?.copy(title = value))
     fun withAudio(path: String?, start: Int = 0, end: Int = 0, duration: Long = audioDurationMs) = copy(
         card = card?.copy(audioPath = path, audioStartMs = start, audioEndMs = end),

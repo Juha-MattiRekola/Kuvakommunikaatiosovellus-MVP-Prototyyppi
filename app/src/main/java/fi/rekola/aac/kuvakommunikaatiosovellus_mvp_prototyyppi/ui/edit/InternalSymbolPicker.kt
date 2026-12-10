@@ -2,9 +2,13 @@ package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.edit
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvaresurssiEntity
@@ -62,13 +66,18 @@ fun InternalSymbolPicker(onDismiss: () -> Unit, onChoose: (InternalSymbol) -> Un
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf<String?>(null) }
     Dialog(onDismissRequest = onDismiss) {
+        val input = rememberEditorInput()
         Surface(shape = MaterialTheme.shapes.large) {
-            Column(Modifier.fillMaxWidth().fillMaxHeight(.9f).padding(12.dp)) {
+            Column(Modifier.fillMaxWidth().fillMaxHeight(.9f).imePadding()
+                .then(input.outsideTouchModifier()).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Valitse symboli", style = MaterialTheme.typography.titleLarge)
-                OutlinedTextField(query, { query = it }, label = { Text("Hae symbolia") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(query, { query = it }, label = { Text("Hae symbolia") },
+                    modifier = Modifier.fillMaxWidth().then(input.fieldModifier()), singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = input.keyboardActions)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     (listOf<String?>(null) + internalSymbols.map { it.category }.distinct()).forEach { item ->
-                        FilterChip(category == item, { category = item }, { Text(item ?: "Kaikki") },
+                        FilterChip(category == item, { input.dismiss(); category = item }, { Text(item ?: "Kaikki") },
                             modifier = Modifier.heightIn(min = 48.dp))
                     }
                 }
@@ -76,16 +85,16 @@ fun InternalSymbolPicker(onDismiss: () -> Unit, onChoose: (InternalSymbol) -> Un
                     horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     items(internalSymbols.filter { (category == null || it.category == category) &&
                         it.label.contains(query, ignoreCase = true) }, key = { it.id }) { symbol ->
-                        OutlinedButton({ onChoose(symbol) }, Modifier.height(120.dp), contentPadding = PaddingValues(4.dp)) {
-                            Column {
+                        OutlinedButton({ input.dismiss(); onChoose(symbol) }, Modifier.height(120.dp), contentPadding = PaddingValues(4.dp)) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 AacImage(listOf(KuvaresurssiEntity(cardId = 0, imagePath = "icon:${symbol.id}")),
                                     Modifier.size(64.dp))
-                                Text(symbol.label)
+                                Text(symbol.label, textAlign = TextAlign.Center)
                             }
                         }
                     }
                 }
-                TextButton(onDismiss, Modifier.heightIn(min = 48.dp)) { Text("Peruuta") }
+                TextButton({ input.dismiss(); onDismiss() }, Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Peruuta") }
             }
         }
     }

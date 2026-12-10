@@ -21,5 +21,7 @@ Lue aina arkkitehtuuri-, tietomalli- ja saavutettavuusvaatimukset tiedostosta `.
 - Kansio avataan yhdellä painalluksella. Tuplapainallus avaa muokkauksen; pitkä painallus aloittaa monivalinnan. TalkBackin toimintovalikossa ovat myös Muokkaa- ja Valitse-toiminnot.
 - Editorin Takaisin ja järjestelmän Back tallentavat koko muokkauserän atomisesti. Punainen Peruuta hylkää erän ja poistaa vain sen uudet mediatiedostot.
 - Lisää-painiketta siirretään yli sekunnin painalluksen jälkeen raahaamalla tai saavutettavuustoiminnon nuolipainikkeilla. Kuvan kohdistus ja äänitteen rajaus onnistuvat myös ilman raahaamista.
+- Editorin ja Kuvan kohdistus -ikkunan kuvavalinta on yhteinen. Jokaisen kuvan kohdistus säilyy erikseen; Nollaa kohdistus koskee vain valittua kuvaa. Esikatselu näyttää samat kuvakerrokset kuin lopullinen kortti tai kansio.
+- Tekstikenttien ulkopuolinen kosketus ja Valmis-näppäin sulkevat syötön myös symbolihaussa ja lukitusdialogissa. Kosketuksen tarkkailu ei saa kuluttaa muiden säätimien eleitä.
 - Poistot ovat pehmeitä ja kumottavissa erä kerrallaan. Poistu muokkaustilasta tekee pysyvän siivouksen; asetuksissa käyminen ei päätä istuntoa. Asetusten varsinainen editori kuuluu vaiheeseen 5.
 - CameraX ja galleria tallentavat kuvat sisäiseen tallennustilaan. Kamera- ja mikrofoniluvat pyydetään vasta toimintoa käytettäessä.

@@ -122,6 +122,20 @@ class EditViewModel(
             if (index == current.draftIndex) transform(draft) else draft
         }) }
     }
+    fun selectImage(index: Int) = updateDraft {
+        require(index in it.images.indices) { "Valitse olemassa oleva kuva." }
+        it.copy(selectedImageIndex = index)
+    }
+    fun updateSelectedImage(transform: (KuvaresurssiEntity) -> KuvaresurssiEntity) = updateDraft { draft ->
+        draft.copy(images = draft.images.mapIndexed { index, image ->
+            if (index == draft.selectedImageIndex) transform(image) else image
+        })
+    }
+    fun resetImageTransform() = updateSelectedImage { it.copy(scale = 1f, offsetX = 0f, offsetY = 0f) }
+    fun removeSelectedImage() = updateDraft { draft ->
+        val images = draft.images.filterIndexed { index, _ -> index != draft.selectedImageIndex }
+        draft.copy(images = images, selectedImageIndex = draft.selectedImageIndex.coerceAtMost(images.lastIndex).coerceAtLeast(0))
+    }
     fun setBackground(color: Int) = updateDraft {
         val text = contrastingColor(Color(color), Color(it.textColor)).toArgb()
         it.copy(card = it.card?.copy(bgColor = color, textColor = text),
@@ -142,7 +156,7 @@ class EditViewModel(
             val originals = state.value.drafts
             val replacements = paths.mapIndexed { index, path ->
                 draft.copy(card = draft.card.copy(label = draft.label.ifBlank { "Uusi kuvakortti ${index + 1}" },
-                    sortOrder = draft.card.sortOrder + index), images = listOf(image(path, 0)))
+                    sortOrder = draft.card.sortOrder + index), images = listOf(image(path, 0)), selectedImageIndex = 0)
             }
             state.update { it.copy(drafts = originals.take(it.draftIndex) + replacements +
                 originals.drop(it.draftIndex + 1)) }

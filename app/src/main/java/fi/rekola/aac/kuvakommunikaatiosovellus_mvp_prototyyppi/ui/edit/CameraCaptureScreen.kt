@@ -165,7 +165,7 @@ fun CameraCaptureScreen(storage: MediaStorageManager, onAccept: (String) -> Unit
                     }
                 }
             }
-            EditButton("Peruuta", Icons.Default.Close, !busy, onCancel)
+            EditButton("Peruuta", Icons.Default.Close, !busy, onClick = onCancel)
         }
     }
 }

@@ -6,9 +6,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -21,7 +26,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -51,6 +59,7 @@ fun CardFolderEditorScreen(
 ) {
     val draft = state.draft ?: return
     val context = LocalContext.current
+    val input = rememberEditorInput()
     val lifecycle = LocalLifecycleOwner.current
     val recording by recorder.state.collectAsStateWithLifecycle()
     val playback by audio.state.collectAsStateWithLifecycle()
@@ -59,13 +68,16 @@ fun CardFolderEditorScreen(
     var crop by remember { mutableStateOf(false) }
     val multiple = state.pendingImages
     var recordingRequested by remember { mutableStateOf(false) }
-    var imageIndex by remember(state.draftIndex) { mutableIntStateOf(0) }
     val blocked = state.busy || recording.isRecording
-    fun preview() = vm.mediaAction("Esikuuntelu epäonnistui.") {
-        val current = vm.uiState.value.draft ?: return@mediaAction
-        current.card?.let { audio.speakCard(it) } ?: current.folder?.let { audio.speakFolder(it) }
+    fun preview() {
+        input.dismiss()
+        vm.mediaAction("Esikuuntelu epäonnistui.") {
+            val current = vm.uiState.value.draft ?: return@mediaAction
+            current.card?.let { audio.speakCard(it) } ?: current.folder?.let { audio.speakFolder(it) }
+        }
     }
     fun startRecording() {
+        input.dismiss()
         recordingRequested = true
         vm.mediaAction("Nauhoitusta ei voitu aloittaa.") {
             audio.stop()
@@ -88,14 +100,20 @@ fun CardFolderEditorScreen(
             }
         }
     }
-    fun save() = vm.saveEditor {
-        if (recorder.state.value.isRecording) {
-            val result = recorder.stop()
-            vm.addRecording(result.relativePath, result.durationMs)
+    fun save() {
+        input.dismiss()
+        vm.saveEditor {
+            if (recorder.state.value.isRecording) {
+                val result = recorder.stop()
+                vm.addRecording(result.relativePath, result.durationMs)
+            }
+            audio.stop()
         }
-        audio.stop()
     }
-    fun cancel() = vm.cancelEditor { recordingRequested = false; recorder.cancel(); audio.stop() }
+    fun cancel() {
+        input.dismiss()
+        vm.cancelEditor { recordingRequested = false; recorder.cancel(); audio.stop() }
+    }
     BackHandler {
         when {
             camera -> camera = false
@@ -137,48 +155,49 @@ fun CardFolderEditorScreen(
         CameraCaptureScreen(storage, { path -> vm.addImages(listOf(path)); camera = false }, { camera = false })
         return
     }
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().imePadding().then(input.outsideTouchModifier())) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(if (draft.folder != null) "Muokkaa kansiota" else "Muokkaa kuvakorttia",
                 style = MaterialTheme.typography.titleLarge)
             if (state.drafts.size > 1) Text("Kuvakortti ${state.draftIndex + 1} / ${state.drafts.size}")
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (state.drafts.size > 1) IconButton({ vm.moveDraft(-1) }, Modifier.size(56.dp),
+                if (state.drafts.size > 1) IconButton({ input.dismiss(); vm.moveDraft(-1) }, Modifier.size(56.dp),
                     enabled = state.draftIndex > 0 && !blocked) { Icon(Icons.Default.ChevronLeft, "Edellinen kuvakortti") }
-                DraftPreview(draft, vm, imageIndex, Modifier.weight(1f).height(240.dp), !blocked)
-                if (state.drafts.size > 1) IconButton({ vm.moveDraft(1) }, Modifier.size(56.dp),
+                DraftPreview(draft, vm, Modifier.weight(1f).height(240.dp), !blocked)
+                if (state.drafts.size > 1) IconButton({ input.dismiss(); vm.moveDraft(1) }, Modifier.size(56.dp),
                     enabled = state.draftIndex < state.drafts.lastIndex && !blocked) { Icon(Icons.Default.ChevronRight, "Seuraava kuvakortti") }
             }
             state.errorMessage?.let {
                 Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
             }
-            OutlinedTextField(draft.label, { vm.updateDraft { d -> d.withLabel(it) } }, Modifier.fillMaxWidth(),
+            OutlinedTextField(draft.label, { vm.updateDraft { d -> d.withLabel(it) } },
+                Modifier.fillMaxWidth().then(input.fieldModifier()), singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = input.keyboardActions,
                 enabled = !blocked, label = { Text("Tekstivastine") }, supportingText = { Text("Kirjoita kortin tai kansion nimi.") })
             draft.card?.let { card ->
                 OutlinedTextField(card.speechText.orEmpty(),
                     { vm.updateDraft { d -> d.copy(card = card.copy(speechText = it.ifBlank { null })) } },
-                    Modifier.fillMaxWidth(), enabled = !blocked, label = { Text("Erillinen puheteksti (valinnainen)") })
+                    Modifier.fillMaxWidth().then(input.fieldModifier()), enabled = !blocked,
+                    singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = input.keyboardActions, label = { Text("Erillinen puheteksti (valinnainen)") })
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                EditButton("Symbolikirjasto", Icons.Default.Category, !blocked) { symbols = true }
-                EditButton("Galleria", Icons.Default.PhotoLibrary, !blocked) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                EditButton("Symbolikirjasto", Icons.Default.Category, !blocked, Modifier.fillMaxWidth()) { symbols = true }
+                EditButton("Galleria", Icons.Default.PhotoLibrary, !blocked, Modifier.fillMaxWidth()) {
                     gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }
-                EditButton("Kamera", Icons.Default.CameraAlt, !blocked) { camera = true }
-                EditButton("Kohdista kuva", Icons.Default.Crop, draft.images.isNotEmpty() && !blocked) { crop = true }
+                EditButton("Kamera", Icons.Default.CameraAlt, !blocked, Modifier.fillMaxWidth()) { camera = true }
+                EditButton("Kohdista kuva", Icons.Default.Crop, draft.images.isNotEmpty() && !blocked, Modifier.fillMaxWidth()) {
+                    crop = true
+                }
             }
             if (draft.images.isNotEmpty()) {
-                Text("Kuva ${imageIndex.coerceAtMost(draft.images.lastIndex) + 1} / ${draft.images.size}")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EditButton("Edellinen kuva", Icons.Default.ChevronLeft, imageIndex > 0 && !blocked) { imageIndex-- }
-                    EditButton("Seuraava kuva", Icons.Default.ChevronRight, imageIndex < draft.images.lastIndex && !blocked) { imageIndex++ }
-                    EditButton("Poista kuva", Icons.Default.Delete, !blocked) {
-                        vm.updateDraft { d -> d.copy(images = d.images.filterIndexed { i, _ -> i != imageIndex }) }
-                        imageIndex = (imageIndex - 1).coerceAtLeast(0)
-                    }
+                ImageSelector(draft, !blocked, vm::selectImage)
+                EditButton("Poista kuva", Icons.Default.Delete, !blocked, Modifier.fillMaxWidth()) {
+                    vm.removeSelectedImage()
                 }
-                ImageControls(draft, vm, imageIndex, !blocked)
+                ImageControls(draft, vm, !blocked)
             }
             ColorPalette("Taustaväri", draft.bgColor, !blocked, vm::setBackground)
             draft.card?.let { card ->
@@ -199,7 +218,7 @@ fun CardFolderEditorScreen(
                 ValueSlider("Sävelkorkeus", card.speechPitch, .5f..2f, !blocked) { value ->
                     vm.updateDraft { d -> d.copy(card = card.copy(speechPitch = value)) }
                 }
-                key(state.draftIndex) { WordFormFields(draft, vm, !blocked) }
+                key(state.draftIndex) { WordFormFields(draft, vm, !blocked, input) }
             }
             HorizontalDivider()
             Text("Äänivastine", style = MaterialTheme.typography.titleLarge)
@@ -208,18 +227,19 @@ fun CardFolderEditorScreen(
                 Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
             if (recording.isRecording) Text("Nauhoitetaan: ${timestamp(recording.durationMs)}")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                EditButton("Esikuuntele", Icons.Default.PlayArrow, !blocked, ::preview)
-                if (recording.isRecording) EditButton("Pysäytä nauhoitus", Icons.Default.Stop, !state.busy) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                EditButton("Esikuuntele", Icons.Default.PlayArrow, !blocked, Modifier.fillMaxWidth(), ::preview)
+                if (recording.isRecording) EditButton("Pysäytä nauhoitus", Icons.Default.Stop, !state.busy, Modifier.fillMaxWidth()) {
                     vm.mediaAction("Nauhoituksen tallentaminen epäonnistui.") {
                         val result = recorder.stop()
                         vm.addRecording(result.relativePath, result.durationMs)
                     }
-                } else EditButton(if (draft.audioPath == null) "Nauhoita" else "Nauhoita uudelleen", Icons.Default.Mic, !blocked) {
+                } else EditButton(if (draft.audioPath == null) "Nauhoita" else "Nauhoita uudelleen",
+                    Icons.Default.Mic, !blocked, Modifier.fillMaxWidth()) {
                     if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
                         startRecording() else microphone.launch(Manifest.permission.RECORD_AUDIO)
                 }
-                if (draft.audioPath != null) EditButton("Poista äänite", Icons.Default.Delete, !blocked) {
+                if (draft.audioPath != null) EditButton("Poista äänite", Icons.Default.Delete, !blocked, Modifier.fillMaxWidth()) {
                     vm.mediaAction("Äänitteen poistaminen epäonnistui.") {
                         audio.stop()
                         vm.updateDraft { it.withAudio(null, duration = 0) }
@@ -237,29 +257,33 @@ fun CardFolderEditorScreen(
                     vm.updateDraft { it.withAudio(it.audioPath, first, last) }
                 }, Modifier.fillMaxWidth().heightIn(min = 64.dp).semantics { contentDescription = "Äänitteen alku- ja loppukohta" },
                     enabled = !blocked, valueRange = 0f..duration)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EditButton("Alku aiemmaksi", Icons.Default.ChevronLeft, !blocked) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    EditButton("Alku aiemmaksi", Icons.Default.ChevronLeft, !blocked, Modifier.fillMaxWidth()) {
                         vm.updateDraft { it.withAudio(it.audioPath, (it.audioStartMs - 100).coerceAtLeast(0), it.audioEndMs) }
                     }
-                    EditButton("Alku myöhemmäksi", Icons.Default.ChevronRight, !blocked) {
+                    EditButton("Alku myöhemmäksi", Icons.Default.ChevronRight, !blocked, Modifier.fillMaxWidth()) {
                         vm.updateDraft { it.withAudio(it.audioPath, (start.toInt() + 100).coerceAtMost(end.toInt() - 1), end.toInt()) }
                     }
-                    EditButton("Loppu aiemmaksi", Icons.Default.ChevronLeft, !blocked) {
+                    EditButton("Loppu aiemmaksi", Icons.Default.ChevronLeft, !blocked, Modifier.fillMaxWidth()) {
                         vm.updateDraft { it.withAudio(it.audioPath, start.toInt(), (end.toInt() - 100).coerceAtLeast(start.toInt() + 1)) }
                     }
-                    EditButton("Loppu myöhemmäksi", Icons.Default.ChevronRight, !blocked) {
+                    EditButton("Loppu myöhemmäksi", Icons.Default.ChevronRight, !blocked, Modifier.fillMaxWidth()) {
                         vm.updateDraft { it.withAudio(it.audioPath, start.toInt(), (end.toInt() + 100).coerceAtMost(duration.toInt())) }
                     }
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Button(::cancel, Modifier.heightIn(min = 56.dp), enabled = !state.busy,
+        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(::cancel, Modifier.weight(1f).heightIn(min = 56.dp), enabled = !state.busy,
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) {
-                Icon(Icons.Default.Close, null); Text("Peruuta")
+                Icon(Icons.Default.Close, null, Modifier.size(24.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Peruuta", textAlign = TextAlign.Center)
             }
-            Button(::save, Modifier.heightIn(min = 56.dp), enabled = !state.busy && multiple.isEmpty()) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, null); Text("Takaisin")
+            Button(::save, Modifier.weight(1f).heightIn(min = 56.dp), enabled = !state.busy && multiple.isEmpty()) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(24.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Takaisin", textAlign = TextAlign.Center)
             }
         }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -272,11 +296,11 @@ fun CardFolderEditorScreen(
     if (multiple.isNotEmpty()) AlertDialog(onDismissRequest = vm::dismissPendingImages,
         title = { Text("Valitsit useita kuvia") },
         text = {
-            Column {
-                EditButton("Luo erilliset kuvakortit", Icons.Default.ViewModule) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                EditButton("Luo erilliset kuvakortit", Icons.Default.ViewModule, modifier = Modifier.fillMaxWidth()) {
                     vm.attachPendingImages(separate = true)
                 }
-                EditButton("Liitä samaan kuvakorttiin", Icons.Default.Image) {
+                EditButton("Liitä samaan kuvakorttiin", Icons.Default.Image, modifier = Modifier.fillMaxWidth()) {
                     vm.attachPendingImages(separate = false)
                 }
             }
@@ -284,29 +308,35 @@ fun CardFolderEditorScreen(
         confirmButton = { TextButton(vm::dismissPendingImages, Modifier.heightIn(min = 48.dp)) { Text("Peruuta") } })
     if (crop) Dialog({ crop = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().padding(12.dp)) {
-                Text("Kuvan kohdistus", style = MaterialTheme.typography.titleLarge)
-                DraftPreview(draft, vm, imageIndex, Modifier.weight(1f).fillMaxWidth(), !blocked)
-                Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
-                    ImageControls(draft, vm, imageIndex, !blocked)
+            BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
+                val previewHeight = (maxHeight * .45f).coerceIn(160.dp, 360.dp)
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Kuvan kohdistus", style = MaterialTheme.typography.titleLarge)
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ImageSelector(draft, !blocked, vm::selectImage)
+                        Text("Säädät valittua kuvaa. Esikatselussa näkyvät kaikki kuvat.")
+                        DraftPreview(draft, vm, Modifier.fillMaxWidth().height(previewHeight), !blocked)
+                        ImageControls(draft, vm, !blocked)
+                    }
+                    Button({ crop = false }, Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("OK") }
                 }
-                Button({ crop = false }, Modifier.heightIn(min = 56.dp)) { Text("OK") }
             }
         }
     }
 }
 
 @Composable
-private fun DraftPreview(draft: ContentDraft, vm: EditViewModel, index: Int, modifier: Modifier, enabled: Boolean) {
+private fun DraftPreview(draft: ContentDraft, vm: EditViewModel, modifier: Modifier, enabled: Boolean) {
     val activation = AacActivation({ false }, {}, {}, {})
     val current by rememberUpdatedState(draft)
-    val imageTouch = Modifier.pointerInput(index, enabled) {
+    val imageTouch = Modifier.pointerInput(draft.selectedImageIndex, enabled) {
         if (enabled) detectTransformGestures { _, pan, zoom, _ ->
-            vm.updateDraft { d -> d.copy(images = d.images.mapIndexed { i, image ->
-                if (i == index) image.copy(scale = (image.scale * zoom).coerceIn(.25f, 5f),
+            vm.updateSelectedImage { image ->
+                image.copy(scale = (image.scale * zoom).coerceIn(.25f, 5f),
                     offsetX = (image.offsetX + pan.x / size.width.coerceAtLeast(1)).coerceIn(-1f, 1f),
-                    offsetY = (image.offsetY + pan.y / size.height.coerceAtLeast(1)).coerceIn(-1f, 1f)) else image
-            }) }
+                    offsetY = (image.offsetY + pan.y / size.height.coerceAtLeast(1)).coerceIn(-1f, 1f))
+            }
         }
     }
     val preview = modifier.clearAndSetSemantics {
@@ -319,23 +349,65 @@ private fun DraftPreview(draft: ContentDraft, vm: EditViewModel, index: Int, mod
 }
 
 @Composable
-private fun ImageControls(draft: ContentDraft, vm: EditViewModel, index: Int, enabled: Boolean) {
-    val image = draft.images.getOrNull(index) ?: return
+private fun ImageSelector(draft: ContentDraft, enabled: Boolean, select: (Int) -> Unit) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(draft.selectedImageIndex) {
+        if (draft.images.size > 1) listState.animateScrollToItem(draft.selectedImageIndex)
+    }
+    Column(Modifier.fillMaxWidth().testTag("editor-image-selector"), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Kuva ${draft.selectedImageIndex + 1} / ${draft.images.size}",
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite }, textAlign = TextAlign.Center)
+        if (draft.images.size > 1) LazyRow(
+            Modifier.fillMaxWidth(), state = listState,
+            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+            contentPadding = PaddingValues(4.dp),
+        ) {
+            itemsIndexed(draft.images) { index, image ->
+                val selected = index == draft.selectedImageIndex
+                Surface(
+                    onClick = { select(index) }, enabled = enabled,
+                    modifier = Modifier.size(72.dp).semantics {
+                        this.selected = selected
+                        contentDescription = "Kuva ${index + 1} / ${draft.images.size}"
+                        role = Role.RadioButton
+                    },
+                    shape = MaterialTheme.shapes.small,
+                    border = BorderStroke(if (selected) 3.dp else 1.dp,
+                        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline),
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        AacImage(listOf(image.copy(scale = 1f, offsetX = 0f, offsetY = 0f)), Modifier.size(48.dp))
+                        Text("${index + 1}", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImageControls(draft: ContentDraft, vm: EditViewModel, enabled: Boolean) {
+    val image = draft.selectedImage ?: return
     fun change(scale: Float = image.scale, x: Float = image.offsetX, y: Float = image.offsetY) =
-        vm.updateDraft { d -> d.copy(images = d.images.mapIndexed { i, value ->
-            if (i == index) value.copy(scale = scale, offsetX = x, offsetY = y) else value
-        }) }
+        vm.updateSelectedImage { it.copy(scale = scale, offsetX = x, offsetY = y) }
     ValueSlider("Kuvan suurennus", image.scale, .25f..5f, enabled) { change(scale = it) }
     ValueSlider("Vaakakohdistus", image.offsetX, -1f..1f, enabled) { change(x = it) }
     ValueSlider("Pystykohdistus", image.offsetY, -1f..1f, enabled) { change(y = it) }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        EditButton("Pienennä", Icons.Default.Remove, enabled) { change(scale = (image.scale - .1f).coerceAtLeast(.25f)) }
-        EditButton("Suurenna", Icons.Default.Add, enabled) { change(scale = (image.scale + .1f).coerceAtMost(5f)) }
-        EditButton("Vasen", Icons.Default.ChevronLeft, enabled) { change(x = (image.offsetX - .1f).coerceAtLeast(-1f)) }
-        EditButton("Oikea", Icons.Default.ChevronRight, enabled) { change(x = (image.offsetX + .1f).coerceAtMost(1f)) }
-        EditButton("Ylös", Icons.Default.KeyboardArrowUp, enabled) { change(y = (image.offsetY - .1f).coerceAtLeast(-1f)) }
-        EditButton("Alas", Icons.Default.KeyboardArrowDown, enabled) { change(y = (image.offsetY + .1f).coerceAtMost(1f)) }
-        EditButton("Palauta kohdistus", Icons.Default.Replay, enabled) { change(1f, 0f, 0f) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            EditButton("Pienennä", Icons.Default.Remove, enabled, Modifier.weight(1f)) { change(scale = (image.scale - .1f).coerceAtLeast(.25f)) }
+            EditButton("Suurenna", Icons.Default.Add, enabled, Modifier.weight(1f)) { change(scale = (image.scale + .1f).coerceAtMost(5f)) }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            EditButton("Vasen", Icons.Default.ChevronLeft, enabled, Modifier.weight(1f)) { change(x = (image.offsetX - .1f).coerceAtLeast(-1f)) }
+            EditButton("Oikea", Icons.Default.ChevronRight, enabled, Modifier.weight(1f)) { change(x = (image.offsetX + .1f).coerceAtMost(1f)) }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            EditButton("Ylös", Icons.Default.KeyboardArrowUp, enabled, Modifier.weight(1f)) { change(y = (image.offsetY - .1f).coerceAtLeast(-1f)) }
+            EditButton("Alas", Icons.Default.KeyboardArrowDown, enabled, Modifier.weight(1f)) { change(y = (image.offsetY + .1f).coerceAtMost(1f)) }
+        }
+        EditButton("Nollaa kohdistus", Icons.Default.Replay, enabled, Modifier.fillMaxWidth(), vm::resetImageTransform)
     }
 }
 
@@ -371,7 +443,7 @@ private fun ColorPalette(label: String, value: Int, enabled: Boolean, choose: (I
 }
 
 @Composable
-private fun WordFormFields(draft: ContentDraft, vm: EditViewModel, enabled: Boolean) {
+private fun WordFormFields(draft: ContentDraft, vm: EditViewModel, enabled: Boolean, input: EditorInput) {
     val forms = remember(draft.card?.wordForms) {
         try { WordFormsParser.parse(draft.card?.wordForms) }
         catch (error: IllegalArgumentException) { null }
@@ -386,13 +458,17 @@ private fun WordFormFields(draft: ContentDraft, vm: EditViewModel, enabled: Bool
     fun change(value: WordForms) = vm.updateDraft {
         it.copy(card = it.card?.copy(wordForms = WordFormsParser.format(value)))
     }
-    OutlinedTextField(forms.syllables, { change(forms.copy(syllables = it)) }, Modifier.fillMaxWidth(),
+    OutlinedTextField(forms.syllables, { change(forms.copy(syllables = it)) },
+        Modifier.fillMaxWidth().then(input.fieldModifier()), singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = input.keyboardActions,
         enabled = enabled, label = { Text("Tavutus (esimerkiksi ve-si)") })
     var inflections by remember { mutableStateOf(forms.inflections.joinToString(", ")) }
     OutlinedTextField(inflections, {
         inflections = it
         change(forms.copy(inflections = it.split(',').map(String::trim).filter(String::isNotEmpty)))
-    }, Modifier.fillMaxWidth(), enabled = enabled, label = { Text("Taivutusmuodot pilkulla erotettuina") })
+    }, Modifier.fillMaxWidth().then(input.fieldModifier()), enabled = enabled, singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = input.keyboardActions,
+        label = { Text("Taivutusmuodot pilkulla erotettuina") })
 }
 
 private fun timestamp(ms: Long): String = "%d:%02d.%01d".format(ms / 60_000, ms / 1000 % 60, ms / 100 % 10)

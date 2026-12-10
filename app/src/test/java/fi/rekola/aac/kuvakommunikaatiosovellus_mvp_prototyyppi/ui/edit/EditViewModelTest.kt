@@ -162,8 +162,11 @@ class EditViewModelTest {
     @Test fun `multiple gallery images can create separate cards or layer images`() = runTest(dispatcher) {
         start(); runCurrent()
         vm.newContent(false)
+        vm.addImages(listOf("icon:home", "icon:school"))
+        vm.selectImage(1)
         vm.addImages(listOf("images/a.jpg", "images/b.jpg"), separateCards = true)
         assertEquals(2, vm.uiState.value.drafts.size)
+        assertTrue(vm.uiState.value.drafts.all { it.selectedImageIndex == 0 })
         assertEquals(listOf("images/a.jpg", "images/b.jpg"), vm.uiState.value.drafts.map { it.images.single().imagePath })
         vm.saveEditor(); runCurrent()
         assertEquals(5, repository.cards.value.size)
@@ -173,6 +176,63 @@ class EditViewModelTest {
         assertEquals(1, vm.uiState.value.drafts.size)
         vm.saveEditor(); runCurrent()
         assertEquals(2, repository.cards.value.last().images.size)
+    }
+
+    @Test fun `image selection keeps transforms independent through reset save and reopen`() = runTest(dispatcher) {
+        start(); runCurrent()
+        listOf(false, true).forEach { folder ->
+            vm.newContent(folder)
+            vm.updateDraft { it.withLabel("Kaksi kohdistettua kuvaa") }
+            vm.addImages(listOf("icon:water_drop", "icon:restaurant"))
+            vm.updateSelectedImage { it.copy(scale = 1.8f, offsetX = .2f, offsetY = -.3f) }
+            val first = vm.uiState.value.draft!!.selectedImage!!
+
+            vm.selectImage(1)
+            assertEquals(1f, vm.uiState.value.draft!!.selectedImage!!.scale)
+            vm.updateSelectedImage { it.copy(scale = 2.4f, offsetX = -.4f, offsetY = .5f) }
+            val second = vm.uiState.value.draft!!.selectedImage!!
+            vm.selectImage(0)
+            assertEquals(first, vm.uiState.value.draft!!.selectedImage)
+            vm.selectImage(1)
+            assertEquals(second, vm.uiState.value.draft!!.selectedImage)
+
+            vm.resetImageTransform()
+            val reset = vm.uiState.value.draft!!
+            assertEquals(first, reset.images[0])
+            assertEquals(second.copy(scale = 1f, offsetX = 0f, offsetY = 0f), reset.selectedImage)
+            vm.updateSelectedImage { second }
+            vm.saveEditor(); runCurrent()
+            if (folder) vm.editFolder(repository.folders.value.last().folder.id)
+            else vm.editCards(listOf(repository.cards.value.last().card.id))
+            runCurrent()
+
+            val reopened = vm.uiState.value.draft!!
+            assertEquals(listOf(Triple(1.8f, .2f, -.3f), Triple(2.4f, -.4f, .5f)),
+                reopened.images.map { Triple(it.scale, it.offsetX, it.offsetY) })
+            assertEquals(listOf("icon:water_drop", "icon:restaurant"), reopened.images.map { it.imagePath })
+            vm.cancelEditor(); runCurrent()
+        }
+    }
+
+    @Test fun `bulk drafts retain selected image and removal selects an existing image`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.editCards(listOf(10, 11)); runCurrent()
+        vm.addImages(listOf("icon:restaurant"))
+        vm.selectImage(1)
+        vm.updateSelectedImage { it.copy(scale = 2f, offsetX = .3f, offsetY = -.2f) }
+        val selected = vm.uiState.value.draft!!.selectedImage
+        vm.moveDraft(1)
+        assertEquals(0, vm.uiState.value.draft!!.selectedImageIndex)
+        vm.moveDraft(-1)
+        assertEquals(1, vm.uiState.value.draft!!.selectedImageIndex)
+        assertEquals(selected, vm.uiState.value.draft!!.selectedImage)
+        vm.removeSelectedImage()
+        assertEquals(0, vm.uiState.value.draft!!.selectedImageIndex)
+        assertEquals("icon:water_drop", vm.uiState.value.draft!!.selectedImage!!.imagePath)
+        vm.removeSelectedImage()
+        assertNull(vm.uiState.value.draft!!.selectedImage)
+        vm.addImages(listOf("icon:home"))
+        assertEquals("icon:home", vm.uiState.value.draft!!.selectedImage!!.imagePath)
     }
 
     @Test fun `pending gallery choice survives draft navigation and cancellation clears it`() = runTest(dispatcher) {

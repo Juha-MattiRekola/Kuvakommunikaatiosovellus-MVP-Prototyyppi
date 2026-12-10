@@ -20,6 +20,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.*
 import kotlin.math.roundToInt
@@ -41,8 +42,8 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
         FlowRow(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             EditButton("Poistu muokkaustilasta", Icons.Default.Lock, !state.busy) { vm.exit(onExit) }
             EditButton("Kumoa (${state.undoCount})", Icons.AutoMirrored.Filled.Undo,
-                state.undoCount > 0 && !state.busy, vm::undoDeletion)
-            EditButton("Asetukset", Icons.Default.Settings, !state.busy, onSettings)
+                state.undoCount > 0 && !state.busy, onClick = vm::undoDeletion)
+            EditButton("Asetukset", Icons.Default.Settings, !state.busy, onClick = onSettings)
         }
         Text(state.currentFolder?.folder?.title ?: "Ladataan kansiota", Modifier.padding(12.dp),
             style = MaterialTheme.typography.titleLarge)
@@ -124,20 +125,24 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
         if (state.selectionMode) Surface(tonalElevation = 4.dp) {
             FlowRow(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 EditButton("Poista valitut", Icons.Default.Delete,
-                    !state.busy && (state.selectedCards.isNotEmpty() || state.selectedFolders.isNotEmpty()), vm::deleteSelected)
+                    !state.busy && (state.selectedCards.isNotEmpty() || state.selectedFolders.isNotEmpty()), onClick = vm::deleteSelected)
                 if (state.selectedCards.size >= 2) EditButton("Muokkaa valittuja", Icons.Default.Edit, !state.busy) {
                     vm.editCards(state.cards.filter { it.card.id in state.selectedCards }.map { it.card.id })
                 }
-                EditButton("Lopeta valinta", Icons.Default.Close, !state.busy, vm::clearSelection)
+                EditButton("Lopeta valinta", Icons.Default.Close, !state.busy, onClick = vm::clearSelection)
             }
         }
     }
     if (add) AlertDialog(onDismissRequest = { add = false },
         title = { Text("Lisää kansioon: ${state.currentFolder?.folder?.title.orEmpty()}") },
         text = {
-            Column {
-                EditButton("Uusi kuvakortti", Icons.Default.Image) { add = false; vm.newContent(false) }
-                EditButton("Uusi alikansio", Icons.Default.Folder) { add = false; vm.newContent(true) }
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                EditButton("Uusi kuvakortti", Icons.Default.Image, modifier = Modifier.fillMaxWidth()) {
+                    add = false; vm.newContent(false)
+                }
+                EditButton("Uusi alikansio", Icons.Default.Folder, modifier = Modifier.fillMaxWidth()) {
+                    add = false; vm.newContent(true)
+                }
             }
         },
         confirmButton = { TextButton({ add = false }, Modifier.heightIn(min = 48.dp)) { Text("Peruuta") } })
@@ -151,12 +156,14 @@ internal fun EditButton(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     enabled: Boolean = true,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    FilledTonalButton(onClick, Modifier.heightIn(min = 48.dp), enabled = enabled,
+    val input = rememberEditorInput()
+    FilledTonalButton({ input.dismiss(); onClick() }, modifier.heightIn(min = 56.dp), enabled = enabled,
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
         Icon(icon, null, Modifier.size(24.dp))
         Spacer(Modifier.width(6.dp))
-        Text(label)
+        Text(label, textAlign = TextAlign.Center)
     }
 }
