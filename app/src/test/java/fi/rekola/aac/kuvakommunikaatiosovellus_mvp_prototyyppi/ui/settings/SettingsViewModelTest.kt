@@ -525,6 +525,8 @@ class SettingsViewModelTest {
         var stopGate: CompletableDeferred<Unit>? = null
         override suspend fun speakCard(card: KuvakorttiEntity) { onSpeak(); cards += card }
         override suspend fun speakFolder(folder: KansioEntity) = Unit
+        override suspend fun speakCardWithSyllables(card: KuvakorttiEntity) = error("Unexpected syllable preview")
+        override suspend fun speakFolderWithSyllables(folder: KansioEntity) = error("Unexpected syllable preview")
         override suspend fun speakSequence(cards: List<KuvakorttiEntity>) = Unit
         override suspend fun stop() { stopGate?.await(); stops++ }
         override suspend fun release() = Unit

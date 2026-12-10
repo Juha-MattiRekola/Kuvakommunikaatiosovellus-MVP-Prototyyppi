@@ -1,23 +1,33 @@
 package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.isOutOfBounds
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
@@ -27,13 +37,34 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.FolderWithImages
 import kotlin.math.max
 import kotlin.math.min
+import kotlinx.coroutines.withContext
 
 data class AacActivation(
     val begin: (Long) -> Boolean,
     val cancel: (Long) -> Unit,
     val release: (Long) -> Unit,
     val accessible: () -> Unit,
+    val hold: (Long) -> Unit = release,
 )
+
+private suspend fun AwaitPointerEventScope.waitForTileRelease(down: PointerInputChange): PointerInputChange? {
+    while (true) {
+        val event = awaitPointerEvent()
+        val pointer = event.changes.firstOrNull { it.id == down.id } ?: return null
+        if (pointer.isConsumed || pointer.isOutOfBounds(size, Size.Zero) ||
+            (pointer.position - down.position).getDistance() > viewConfiguration.touchSlop
+        ) return null
+        if (!pointer.pressed) return pointer
+        if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.isConsumed }) return null
+    }
+}
+
+private suspend fun AwaitPointerEventScope.waitForTileLift(pointerId: PointerId): PointerInputChange? {
+    while (true) {
+        val pointer = awaitPointerEvent().changes.firstOrNull { it.id == pointerId } ?: return null
+        if (!pointer.pressed) return pointer
+    }
+}
 
 data class TileEditActions(val edit: () -> Unit, val select: () -> Unit, val selected: Boolean = false)
 
@@ -117,6 +148,19 @@ private fun AacTile(
     imageModifier: Modifier,
 ) {
     var pressed by remember { mutableStateOf(false) }
+    val progress = remember { Animatable(0f) }
+    var holdCompleted by remember { mutableStateOf(false) }
+    LaunchedEffect(pressed, minPressDurationMs) {
+        progress.snapTo(0f)
+        if (pressed && minPressDurationMs > 0) {
+            // Pitopalkki mittaa aikaa myös silloin, kun laitteen animaatiot on poistettu käytöstä.
+            withContext(object : MotionDurationScale { override val scaleFactor = 1f }) {
+                progress.animateTo(1f, tween(
+                    minPressDurationMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), easing = LinearEasing,
+                ))
+            }
+        }
+    }
     val current by rememberUpdatedState(activation)
     val currentEdit by rememberUpdatedState(editActions)
     val foreground = contrastingColor(background, text)
@@ -145,7 +189,7 @@ private fun AacTile(
                 } else false
             }
             .focusable()
-            .pointerInput(editActions != null) {
+            .pointerInput(editActions != null, minPressDurationMs) {
                 if (editActions != null) {
                     detectTapGestures(
                         onTap = { current.accessible() },
@@ -158,12 +202,23 @@ private fun AacTile(
                     val down = awaitFirstDown()
                     val callbacks = current
                     val accepted = callbacks.begin(down.id.value)
+                    holdCompleted = false
                     pressed = accepted
                     try {
-                        val up = waitForUpOrCancellation()
+                        var activated = false
+                        val up = if (accepted && minPressDurationMs > 0) {
+                            try {
+                                withTimeout(minPressDurationMs) { waitForTileRelease(down) }
+                            } catch (_: PointerEventTimeoutCancellationException) {
+                                holdCompleted = true
+                                callbacks.hold(down.id.value)
+                                activated = true
+                                waitForTileLift(down.id)
+                            }
+                        } else waitForTileRelease(down)
                         if (accepted && up != null) {
                             up.consume()
-                            callbacks.release(down.id.value)
+                            if (!activated) callbacks.release(down.id.value)
                         }
                     } finally {
                         callbacks.cancel(down.id.value)
@@ -185,6 +240,15 @@ private fun AacTile(
             Text(label, style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center, maxLines = if (compact) 4 else 3,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            if (minPressDurationMs > 0 && editActions == null) {
+                LinearProgressIndicator(
+                    progress = { if (holdCompleted) 1f else progress.value },
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                        .graphicsLayer { alpha = if (pressed) 1f else 0f },
+                    color = foreground,
+                    trackColor = foreground.copy(alpha = .15f),
+                )
+            }
         }
     }
 }

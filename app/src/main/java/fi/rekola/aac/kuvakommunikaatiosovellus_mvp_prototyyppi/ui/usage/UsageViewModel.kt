@@ -4,12 +4,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.AppSettings
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.EnlargeSpeed
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.WordSupportMode
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.StarterVocabulary
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.CardWithImages
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.FolderWithImages
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.UsageRepository
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordForms
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordFormsParser
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.FinnishSyllabifier
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.audio.AudioFeedback
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.InputPolicy
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.TouchInputGuard
@@ -98,16 +100,22 @@ class UsageViewModel(
 
     fun cancelPress(pointerId: Long) = inputGuard.cancelPress(pointerId)
 
-    fun releaseFolder(pointerId: Long, folder: FolderWithImages) =
-        activate(pointerId) {
+    fun releaseFolder(pointerId: Long, folder: FolderWithImages, held: Boolean = false) =
+        activate(pointerId, held) {
             openFolder(folder.folder.id)
             haptic(uiState.value.settings)
-            if (uiState.value.settings.speakOnCardTap) audio.speakFolder(folder.folder)
+            val settings = uiState.value.settings
+            if (settings.speakOnCardTap) {
+                if (settings.wordSupportMode == WordSupportMode.SYLLABLES) {
+                    audio.speakFolderWithSyllables(folder.folder)
+                } else audio.speakFolder(folder.folder)
+            }
         }
 
-    fun releaseCard(pointerId: Long, card: CardWithImages) = activate(pointerId) { selectCard(card) }
+    fun releaseCard(pointerId: Long, card: CardWithImages, held: Boolean = false) =
+        activate(pointerId, held) { selectCard(card) }
 
-    fun releaseWordForm(pointerId: Long, form: String) = activate(pointerId) {
+    fun releaseWordForm(pointerId: Long, form: String, held: Boolean = false) = activate(pointerId, held) {
         val source = uiState.value.supportedCard
         if (source != null && form in uiState.value.wordForms.inflections) {
             selectCard(source.copy(card = source.card.copy(
@@ -129,8 +137,8 @@ class UsageViewModel(
         return false
     }
 
-    private fun activate(pointerId: Long, action: suspend () -> Unit): Boolean {
-        if (!inputGuard.onRelease(pointerId)) return false
+    private fun activate(pointerId: Long, held: Boolean = false, action: suspend () -> Unit): Boolean {
+        if (!(if (held) inputGuard.onHold(pointerId) else inputGuard.onRelease(pointerId))) return false
         viewModelScope.launch {
             try {
                 action()
@@ -148,7 +156,10 @@ class UsageViewModel(
     private suspend fun selectCard(card: CardWithImages, preserveForms: Boolean = false) {
         val settings = uiState.value.settings
         val forms = try {
-            wordFormsParser.parse(card.card.wordForms)
+            val parsed = wordFormsParser.parse(card.card.wordForms)
+            parsed.copy(syllables = FinnishSyllabifier.display(FinnishSyllabifier.syllabify(
+                card.card.speechText?.takeIf(String::isNotBlank) ?: card.card.label, parsed,
+            )))
         } catch (error: IllegalArgumentException) {
             report("Sanan muotoja ei voitu näyttää.", error)
             WordForms()
@@ -173,7 +184,11 @@ class UsageViewModel(
             mutableState.update { it.copy(enlargedCard = null) }
         }
         haptic(settings)
-        if (settings.speakOnCardTap) audio.speakCard(card.card)
+        if (settings.speakOnCardTap) {
+            if (settings.wordSupportMode == WordSupportMode.SYLLABLES) {
+                audio.speakCardWithSyllables(card.card)
+            } else audio.speakCard(card.card)
+        }
     }
 
     fun openFolder(id: Long) {

@@ -226,6 +226,86 @@ class UsageViewModelTest {
         assertEquals(1, haptics.size)
     }
 
+    @Test fun `held activation provides all feedback at threshold and never again on lift`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(minPressDurationMs = 500, doubleTapBlockMs = 0)
+        runCurrent()
+        assertTrue(vm.beginPress(1))
+        now = 499
+        assertFalse(vm.releaseCard(1, card, held = true))
+        runCurrent()
+        assertTrue(audio.spokenCards.isEmpty())
+        now = 500
+        assertTrue(vm.releaseCard(1, card, held = true))
+        runCurrent()
+        assertEquals(listOf(card), vm.uiState.value.messageBarCards)
+        assertEquals(card, vm.uiState.value.enlargedCard)
+        assertEquals(1, haptics.size)
+        assertEquals(listOf(card.card), audio.spokenCards)
+        now = 5000
+        assertFalse(vm.beginPress(2))
+        assertFalse(vm.releaseCard(1, card))
+        runCurrent()
+        assertEquals(1, audio.spokenCards.size)
+        assertTrue(vm.beginPress(2))
+        vm.cancelPress(2)
+    }
+
+    @Test fun `syllable mode selects two phase card and folder commands but sentence remains normal`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(wordSupportMode = WordSupportMode.SYLLABLES, doubleTapBlockMs = 0)
+        runCurrent()
+        assertTrue(vm.accessibleCard(card))
+        runCurrent()
+        assertEquals(listOf(card.card), audio.syllableCards)
+        assertEquals("ve-si", vm.uiState.value.wordForms.syllables)
+        assertTrue(audio.spokenCards.isEmpty())
+        vm.speakSentence()
+        runCurrent()
+        assertEquals(listOf(listOf(card.card)), audio.sequences)
+        val folder = vm.uiState.value.folders.first()
+        assertTrue(vm.accessibleFolder(folder))
+        runCurrent()
+        assertEquals(listOf(folder.folder), audio.syllableFolders)
+        assertTrue(audio.folders.isEmpty())
+    }
+
+    @Test fun `syllable display falls back for new cards and prefers explicit forms`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(wordSupportMode = WordSupportMode.SYLLABLES, doubleTapBlockMs = 0)
+        runCurrent()
+        val created = card.copy(card = card.card.copy(label = "Omena", speechText = null, wordForms = null))
+        assertTrue(vm.accessibleCard(created))
+        runCurrent()
+        assertEquals("O-me-na", vm.uiState.value.wordForms.syllables)
+        val explicit = created.copy(card = created.card.copy(wordForms = """{"syllables":"oma-tavutus"}"""))
+        assertTrue(vm.accessibleCard(explicit))
+        runCurrent()
+        assertEquals("oma-tavutus", vm.uiState.value.wordForms.syllables)
+    }
+
+    @Test fun `disabled speech in syllable mode silences both cards and folders`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(
+            wordSupportMode = WordSupportMode.SYLLABLES, speakOnCardTap = false, doubleTapBlockMs = 0,
+        )
+        runCurrent()
+        assertTrue(vm.accessibleCard(card))
+        runCurrent()
+        assertTrue(vm.accessibleFolder(vm.uiState.value.folders.first()))
+        runCurrent()
+        assertTrue(audio.spokenCards.isEmpty())
+        assertTrue(audio.syllableCards.isEmpty())
+        assertTrue(audio.folders.isEmpty())
+        assertTrue(audio.syllableFolders.isEmpty())
+    }
+
+    @Test fun `new syllable activation is allowed once previous command returns`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(wordSupportMode = WordSupportMode.SYLLABLES, doubleTapBlockMs = 0)
+        runCurrent()
+        repeat(2) {
+            assertTrue(vm.accessibleCard(card))
+            runCurrent()
+        }
+        assertEquals(listOf(card.card, card.card), audio.syllableCards)
+    }
+
     @Test fun `word form selection changes spoken text without reusing original recording`() = runTest(dispatcher) {
         repository.settings.value = AppSettings(wordSupportMode = WordSupportMode.INFLECTIONS, doubleTapBlockMs = 0)
         runCurrent()
@@ -276,6 +356,8 @@ class UsageViewModelTest {
         override val state = MutableStateFlow(AudioFeedbackState())
         val spokenCards = mutableListOf<KuvakorttiEntity>()
         val folders = mutableListOf<KansioEntity>()
+        val syllableCards = mutableListOf<KuvakorttiEntity>()
+        val syllableFolders = mutableListOf<KansioEntity>()
         val sequences = mutableListOf<List<KuvakorttiEntity>>()
         var gate: CompletableDeferred<Unit>? = null
         var failure: IOException? = null
@@ -285,6 +367,8 @@ class UsageViewModelTest {
             gate?.await()
         }
         override suspend fun speakFolder(folder: KansioEntity) { folders += folder }
+        override suspend fun speakCardWithSyllables(card: KuvakorttiEntity) { syllableCards += card }
+        override suspend fun speakFolderWithSyllables(folder: KansioEntity) { syllableFolders += folder }
         override suspend fun speakSequence(cards: List<KuvakorttiEntity>) { sequences += cards }
         override suspend fun stop() = Unit
         override suspend fun release() = Unit

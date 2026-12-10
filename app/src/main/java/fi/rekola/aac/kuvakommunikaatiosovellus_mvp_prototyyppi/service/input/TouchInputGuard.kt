@@ -22,11 +22,12 @@ data class InputPolicy(
 
 /**
  * Jaa yksi vartija kaikkien korttien ja alueiden kesken. Kello on monotoninen.
- * Hyväksytyn onRelease-kutsun jälkeen kutsu finishActivation lopuksi (try/finally).
+ * Hyväksytyn onHold- tai onRelease-kutsun jälkeen kutsu finishActivation (try/finally).
+ * onHold säilyttää kosketuslukon nostoon tai peruutukseen asti.
  * Peruuntunut ele vapautetaan cancelPress-kutsulla. Asetukset lukitaan painalluksen alussa.
  */
 class TouchInputGuard(private val clockMs: () -> Long = { System.nanoTime() / 1_000_000 }) {
-    private data class Press(val startedAt: Long, val policy: InputPolicy)
+    private data class Press(val startedAt: Long, val policy: InputPolicy, var activated: Boolean = false)
 
     private val presses = mutableMapOf<Long, Press>()
     private var activePointer: Long? = null
@@ -48,12 +49,26 @@ class TouchInputGuard(private val clockMs: () -> Long = { System.nanoTime() / 1_
     @Synchronized
     fun onRelease(pointerId: Long): Boolean {
         val press = presses.remove(pointerId) ?: return false
-        if (press.policy.isEditMode) return true
-        activePointer = null
+        if (activePointer == pointerId) activePointer = null
+        return activate(press)
+    }
+
+    @Synchronized
+    fun onHold(pointerId: Long): Boolean {
+        val press = presses[pointerId] ?: return false
+        return activate(press)
+    }
+
+    private fun activate(press: Press): Boolean {
+        if (press.activated) return false
         val now = clockMs()
-        if (now - press.startedAt < press.policy.minPressDurationMs || isBlocked(now, press.policy)) {
+        if (!press.policy.isEditMode &&
+            (now - press.startedAt < press.policy.minPressDurationMs || isBlocked(now, press.policy))
+        ) {
             return false
         }
+        press.activated = true
+        if (press.policy.isEditMode) return true
         lastActivation = now
         inFlight = true
         return true

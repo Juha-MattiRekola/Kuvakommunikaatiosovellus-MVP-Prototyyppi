@@ -172,7 +172,8 @@ private fun WordFormsRow(state: UsageUiState, vm: UsageViewModel) {
                 PictureCardTile(
                     source.copy(card = source.card.copy(label = form)),
                     AacActivation(vm::beginPress, vm::cancelPress,
-                        { vm.releaseWordForm(it, form) }, { vm.accessibleWordForm(form) }),
+                        { vm.releaseWordForm(it, form) }, { vm.accessibleWordForm(form) },
+                        { vm.releaseWordForm(it, form, held = true) }),
                     state.settings.minPressDurationMs,
                     Modifier.widthIn(min = 96.dp, max = 180.dp).heightIn(min = 48.dp),
                     showImage = false, compact = true,
@@ -186,13 +187,16 @@ private fun WordFormsRow(state: UsageUiState, vm: UsageViewModel) {
 }
 
 private fun cardActivation(vm: UsageViewModel, card: CardWithImages) =
-    AacActivation(vm::beginPress, vm::cancelPress, { vm.releaseCard(it, card) }, { vm.accessibleCard(card) })
+    AacActivation(vm::beginPress, vm::cancelPress, { vm.releaseCard(it, card) }, { vm.accessibleCard(card) },
+        { vm.releaseCard(it, card, held = true) })
 
 private fun folderActivation(vm: UsageViewModel, folder: FolderWithImages, after: () -> Unit = {}) =
     AacActivation(vm::beginPress, vm::cancelPress, {
         if (vm.releaseFolder(it, folder)) after()
     }, {
         if (vm.accessibleFolder(folder)) after()
+    }, {
+        if (vm.releaseFolder(it, folder, held = true)) after()
     })
 
 @Composable

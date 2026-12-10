@@ -12,6 +12,62 @@ class TouchInputGuardTest {
     private val guard = TouchInputGuard { now }
     private val policy = InputPolicy(minPressDurationMs = 100, doubleTapBlockMs = 300)
 
+    @Test fun holdActivatesAtExactThresholdOnceAndKeepsPointerLockedUntilLift() {
+        assertTrue(guard.onPress(1, policy))
+        now = 99
+        assertFalse(guard.onHold(1))
+        now = 100
+        assertTrue(guard.onHold(1))
+        guard.finishActivation()
+        now = 1000
+        assertFalse(guard.onHold(1))
+        assertFalse(guard.onPress(2, policy))
+        assertFalse(guard.onRelease(1))
+        assertFalse(guard.onRelease(1))
+        assertTrue(guard.onPress(2, policy))
+    }
+
+    @Test fun holdDebounceStartsAtActivationNotAtLift() {
+        assertTrue(guard.onPress(1, policy))
+        now = 100
+        assertTrue(guard.onHold(1))
+        guard.finishActivation()
+        now = 200
+        assertFalse(guard.onRelease(1))
+        now = 399
+        assertFalse(guard.onPress(2, policy))
+        now = 400
+        assertTrue(guard.onPress(2, policy))
+    }
+
+    @Test fun cancelledOrLiftedHoldCannotActivateLaterAndDoesNotStartDebounce() {
+        assertTrue(guard.onPress(1, policy))
+        now = 99
+        assertFalse(guard.onRelease(1))
+        assertTrue(guard.onPress(2, policy))
+        guard.cancelPress(2)
+        now = 500
+        assertFalse(guard.onHold(1))
+        assertFalse(guard.onHold(2))
+        assertTrue(guard.onPress(3, policy))
+    }
+
+    @Test fun holdSnapshotsPolicyAndWrongPointerCannotActivateOrCancelOwner() {
+        assertTrue(guard.onPress(1, policy))
+        assertFalse(guard.onPress(1, InputPolicy(0, 0)))
+        now = 99
+        assertFalse(guard.onHold(1))
+        assertFalse(guard.onHold(2))
+        guard.cancelPress(2)
+        now = 100
+        assertTrue(guard.onHold(1))
+        guard.cancelPress(1)
+        now = 1000
+        assertFalse(guard.onPress(3, policy))
+        guard.finishActivation()
+        assertTrue(guard.onPress(3, policy))
+    }
+
     @Test
     fun rejectsShortPressAndAcceptsExactMinimumWithoutPenalizingRejection() {
         assertTrue(guard.onPress(1, policy))

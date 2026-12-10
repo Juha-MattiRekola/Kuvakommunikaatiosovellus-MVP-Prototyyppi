@@ -26,11 +26,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,6 +55,8 @@ interface AudioFeedback {
     /** Komennot käynnistävät asynkronisen toiston; valmistumista ja virheitä seurataan state-virrasta. */
     suspend fun speakCard(card: KuvakorttiEntity)
     suspend fun speakFolder(folder: KansioEntity)
+    suspend fun speakCardWithSyllables(card: KuvakorttiEntity)
+    suspend fun speakFolderWithSyllables(folder: KansioEntity)
     suspend fun speakSequence(cards: List<KuvakorttiEntity>)
     suspend fun stop()
     suspend fun release()
@@ -72,16 +72,9 @@ class AudioFeedbackService(
     private val storage: MediaStorageManager,
     private val settings: Flow<AppSettings>,
 ) : AudioFeedback {
-    private data class Item(
-        val text: String,
-        val path: String?,
-        val startMs: Int,
-        val endMs: Int,
-        val card: KuvakorttiEntity? = null,
-    )
-
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val playback = ReplacingPlayback(scope)
     private val commands = Mutex()
     private val handler = Handler(Looper.getMainLooper())
     private val audioManager = appContext.getSystemService(AudioManager::class.java)
@@ -97,7 +90,7 @@ class AudioFeedbackService(
                 change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
             ) {
                 mutableState.value = mutableState.value.copy(errorMessage = "Äänentoisto keskeytyi.")
-                playback?.cancel()
+                playback.cancel()
             }
         }, handler)
         .build()
@@ -106,7 +99,6 @@ class AudioFeedbackService(
     private val ttsInitialized = CompletableDeferred<Boolean>()
     private var tts: TextToSpeech? = null
     private var utterance: Pair<String, CancellableContinuation<Unit>>? = null
-    private var playback: Job? = null
     private var released = false
 
     init {
@@ -166,24 +158,26 @@ class AudioFeedbackService(
     override suspend fun speakCard(card: KuvakorttiEntity) = speakSequence(listOf(card))
 
     override suspend fun speakFolder(folder: KansioEntity) =
-        replace(listOf(Item(folder.title, folder.audioPath, folder.audioStartMs, folder.audioEndMs)))
+        replace(listOf(AudioPlaybackItem.folder(folder)))
+
+    override suspend fun speakCardWithSyllables(card: KuvakorttiEntity) =
+        replace(listOf(AudioPlaybackItem.card(card, withSyllables = true)))
+
+    override suspend fun speakFolderWithSyllables(folder: KansioEntity) =
+        replace(listOf(AudioPlaybackItem.folder(folder, withSyllables = true)))
 
     override suspend fun speakSequence(cards: List<KuvakorttiEntity>) = replace(cards.map {
-        Item(it.speechText?.takeIf(String::isNotBlank) ?: it.label, it.audioPath, it.audioStartMs, it.audioEndMs, it)
+        AudioPlaybackItem.card(it)
     })
 
-    private suspend fun replace(items: List<Item>) = withContext(Dispatchers.Main.immediate) {
+    private suspend fun replace(items: List<AudioPlaybackItem>) = withContext(Dispatchers.Main.immediate) {
         commands.withLock {
             check(!released) { "Äänipalvelu on jo suljettu." }
-            playback?.cancelAndJoin()
-            playback = null
-            if (items.isNotEmpty()) {
-                playback = scope.launch { play(items) }
-            }
+            playback.replace { if (items.isNotEmpty()) play(items) }
         }
     }
 
-    private suspend fun play(items: List<Item>) {
+    private suspend fun play(items: List<AudioPlaybackItem>) {
         var focused = false
         try {
             mutableState.value = mutableState.value.copy(isSpeaking = true, errorMessage = null)
@@ -194,12 +188,19 @@ class AudioFeedbackService(
             focused = true
             for (item in items) {
                 val params = AudioParams.combine(currentSettings, item.card)
-                val file = item.path?.takeIf(String::isNotBlank)?.let { storage.resolve(it) }
-                if (file != null && file.isFile) {
-                    playRecording(file, item.startMs, item.endMs, params.volume)
-                } else {
-                    speakText(item.text, params)
-                }
+                playWithSyllables(
+                    words = item.syllables(),
+                    normal = {
+                        val file = item.path?.takeIf(String::isNotBlank)?.let { storage.resolve(it) }
+                        if (file != null && file.isFile) {
+                            playRecording(file, item.startMs, item.endMs, params.volume)
+                        } else {
+                            speakText(item.text, params)
+                        }
+                    },
+                    speak = { speakText(it, params) },
+                    silence = { speakSilence(it) },
+                )
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -220,18 +221,33 @@ class AudioFeedbackService(
     }
 
     private suspend fun speakText(text: String, params: AudioParams) {
-        if (withTimeoutOrNull(10_000) { ttsInitialized.await() } != true) {
-            throw IOException("Suomenkielinen puheääni ei ole käytettävissä. Tarkista laitteen puheasetukset.")
-        }
-        val engine = checkNotNull(tts)
+        val engine = finnishEngine()
         if (engine.setSpeechRate(params.speechRate) == TextToSpeech.ERROR ||
             engine.setPitch(params.speechPitch) == TextToSpeech.ERROR
         ) throw IOException("Puheasetuksia ei voitu ottaa käyttöön.")
-        suspendCancellableCoroutine<Unit> { continuation ->
+        awaitUtterance { id ->
+            val bundle = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, params.volume) }
+            engine.speak(text, TextToSpeech.QUEUE_ADD, bundle, id)
+        }
+    }
+
+    private suspend fun finnishEngine(): TextToSpeech {
+        if (withTimeoutOrNull(10_000) { ttsInitialized.await() } != true) {
+            throw IOException("Suomenkielinen puheääni ei ole käytettävissä. Tarkista laitteen puheasetukset.")
+        }
+        return checkNotNull(tts)
+    }
+
+    private suspend fun speakSilence(durationMs: Long) {
+        val engine = finnishEngine()
+        awaitUtterance { id -> engine.playSilentUtterance(durationMs, TextToSpeech.QUEUE_ADD, id) }
+    }
+
+    private suspend fun awaitUtterance(enqueue: (String) -> Int) {
+        suspendCancellableCoroutine { continuation ->
             val id = UUID.randomUUID().toString()
             utterance = id to continuation
-            val bundle = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, params.volume) }
-            if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, bundle, id) == TextToSpeech.ERROR) {
+            if (enqueue(id) == TextToSpeech.ERROR) {
                 utterance = null
                 continuation.resumeWithException(IOException("Puheen toistaminen epäonnistui."))
             }
@@ -285,16 +301,14 @@ class AudioFeedbackService(
 
     override suspend fun stop() = withContext(Dispatchers.Main.immediate) {
         commands.withLock {
-            playback?.cancelAndJoin()
-            playback = null
+            playback.stop()
         }
     }
 
     override suspend fun release() = withContext(NonCancellable + Dispatchers.Main.immediate) {
         commands.withLock {
             if (!released) {
-                playback?.cancelAndJoin()
-                playback = null
+                playback.stop()
                 released = true
                 tts?.shutdown()
                 tts = null
