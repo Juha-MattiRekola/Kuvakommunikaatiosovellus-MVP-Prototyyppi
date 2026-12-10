@@ -1,0 +1,108 @@
+package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+val Context.aacSettingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "aac_settings")
+
+class SettingsDataStore(private val dataStore: DataStore<Preferences>) {
+    val settings: Flow<AppSettings> = dataStore.data.map(::read)
+
+    suspend fun update(transform: (AppSettings) -> AppSettings) {
+        dataStore.edit { preferences ->
+            val settings = transform(read(preferences))
+            preferences[Keys.portraitColumns] = settings.portraitColumns
+            preferences[Keys.landscapeColumns] = settings.landscapeColumns
+            preferences[Keys.showMessageBar] = settings.showMessageBar
+            preferences[Keys.showMessageBarArrows] = settings.showMessageBarArrows
+            preferences[Keys.navBarPosition] = settings.navBarPosition.name
+            preferences[Keys.showGridScrollArrows] = settings.showGridScrollArrows
+            preferences[Keys.minPressDurationMs] = settings.minPressDurationMs
+            preferences[Keys.doubleTapBlockMs] = settings.doubleTapBlockMs
+            preferences[Keys.enlargeSpeed] = settings.enlargeSpeed.name
+            preferences[Keys.hapticFeedbackEnabled] = settings.hapticFeedbackEnabled
+            preferences[Keys.globalAudioVolume] = settings.globalAudioVolume
+            preferences[Keys.globalSpeechRate] = settings.globalSpeechRate
+            preferences[Keys.globalSpeechPitch] = settings.globalSpeechPitch
+            preferences[Keys.speakOnCardTap] = settings.speakOnCardTap
+            preferences[Keys.wordSupportMode] = settings.wordSupportMode.name
+            preferences[Keys.editProtectionType] = settings.editProtectionType.name
+            preferences[Keys.editPinCode] = settings.editPinCode
+            preferences[Keys.keepScreenOnMode] = settings.keepScreenOnMode.name
+            preferences[Keys.keepScreenOnMinutes] = settings.keepScreenOnMinutes
+            preferences[Keys.keepScreenOnUntilHour] = settings.keepScreenOnUntilHour
+            preferences[Keys.keepScreenOnUntilMinute] = settings.keepScreenOnUntilMinute
+            preferences[Keys.scanModeEnabled] = settings.scanModeEnabled
+            preferences[Keys.scanIntervalMs] = settings.scanIntervalMs
+        }
+    }
+
+    private fun read(preferences: Preferences): AppSettings {
+        val defaults = AppSettings()
+        return AppSettings(
+            portraitColumns = preferences[Keys.portraitColumns] ?: defaults.portraitColumns,
+            landscapeColumns = preferences[Keys.landscapeColumns] ?: defaults.landscapeColumns,
+            showMessageBar = preferences[Keys.showMessageBar] ?: defaults.showMessageBar,
+            showMessageBarArrows = preferences[Keys.showMessageBarArrows] ?: defaults.showMessageBarArrows,
+            navBarPosition = preferences[Keys.navBarPosition]?.let { enumValueOf<NavBarPosition>(it) }
+                ?: defaults.navBarPosition,
+            showGridScrollArrows = preferences[Keys.showGridScrollArrows] ?: defaults.showGridScrollArrows,
+            minPressDurationMs = preferences[Keys.minPressDurationMs] ?: defaults.minPressDurationMs,
+            doubleTapBlockMs = preferences[Keys.doubleTapBlockMs] ?: defaults.doubleTapBlockMs,
+            enlargeSpeed = preferences[Keys.enlargeSpeed]?.let { enumValueOf<EnlargeSpeed>(it) } ?: defaults.enlargeSpeed,
+            hapticFeedbackEnabled = preferences[Keys.hapticFeedbackEnabled] ?: defaults.hapticFeedbackEnabled,
+            globalAudioVolume = preferences[Keys.globalAudioVolume] ?: defaults.globalAudioVolume,
+            globalSpeechRate = preferences[Keys.globalSpeechRate] ?: defaults.globalSpeechRate,
+            globalSpeechPitch = preferences[Keys.globalSpeechPitch] ?: defaults.globalSpeechPitch,
+            speakOnCardTap = preferences[Keys.speakOnCardTap] ?: defaults.speakOnCardTap,
+            wordSupportMode = preferences[Keys.wordSupportMode]?.let { enumValueOf<WordSupportMode>(it) }
+                ?: defaults.wordSupportMode,
+            editProtectionType = preferences[Keys.editProtectionType]?.let { enumValueOf<EditProtectionType>(it) }
+                ?: defaults.editProtectionType,
+            editPinCode = preferences[Keys.editPinCode] ?: defaults.editPinCode,
+            keepScreenOnMode = preferences[Keys.keepScreenOnMode]?.let { enumValueOf<KeepScreenOnMode>(it) }
+                ?: defaults.keepScreenOnMode,
+            keepScreenOnMinutes = preferences[Keys.keepScreenOnMinutes] ?: defaults.keepScreenOnMinutes,
+            keepScreenOnUntilHour = preferences[Keys.keepScreenOnUntilHour] ?: defaults.keepScreenOnUntilHour,
+            keepScreenOnUntilMinute = preferences[Keys.keepScreenOnUntilMinute] ?: defaults.keepScreenOnUntilMinute,
+            scanModeEnabled = preferences[Keys.scanModeEnabled] ?: defaults.scanModeEnabled,
+            scanIntervalMs = preferences[Keys.scanIntervalMs] ?: defaults.scanIntervalMs,
+        )
+    }
+
+    private object Keys {
+        val portraitColumns = intPreferencesKey("portrait_columns")
+        val landscapeColumns = intPreferencesKey("landscape_columns")
+        val showMessageBar = booleanPreferencesKey("show_message_bar")
+        val showMessageBarArrows = booleanPreferencesKey("show_message_bar_arrows")
+        val navBarPosition = stringPreferencesKey("nav_bar_position")
+        val showGridScrollArrows = booleanPreferencesKey("show_grid_scroll_arrows")
+        val minPressDurationMs = longPreferencesKey("min_press_duration_ms")
+        val doubleTapBlockMs = longPreferencesKey("double_tap_block_ms")
+        val enlargeSpeed = stringPreferencesKey("enlarge_speed")
+        val hapticFeedbackEnabled = booleanPreferencesKey("haptic_feedback_enabled")
+        val globalAudioVolume = floatPreferencesKey("global_audio_volume")
+        val globalSpeechRate = floatPreferencesKey("global_speech_rate")
+        val globalSpeechPitch = floatPreferencesKey("global_speech_pitch")
+        val speakOnCardTap = booleanPreferencesKey("speak_on_card_tap")
+        val wordSupportMode = stringPreferencesKey("word_support_mode")
+        val editProtectionType = stringPreferencesKey("edit_protection_type")
+        val editPinCode = stringPreferencesKey("edit_pin_code")
+        val keepScreenOnMode = stringPreferencesKey("keep_screen_on_mode")
+        val keepScreenOnMinutes = intPreferencesKey("keep_screen_on_minutes")
+        val keepScreenOnUntilHour = intPreferencesKey("keep_screen_on_until_hour")
+        val keepScreenOnUntilMinute = intPreferencesKey("keep_screen_on_until_minute")
+        val scanModeEnabled = booleanPreferencesKey("scan_mode_enabled")
+        val scanIntervalMs = longPreferencesKey("scan_interval_ms")
+    }
+}

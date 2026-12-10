@@ -1,6 +1,5 @@
 package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.theme
 
-import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -9,35 +8,45 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
 private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
+    primary = CalmDarkPrimary,
+    onPrimary = Color(0xFF00363C),
+    secondary = Color(0xFFB4C9CC),
+    background = CalmDarkBackground,
+    onBackground = CalmDarkText,
+    surface = CalmDarkSurface,
+    onSurface = CalmDarkText,
+    surfaceVariant = Color(0xFF36484B),
+    onSurfaceVariant = Color(0xFFD0DEDF),
+    surfaceContainer = Color(0xFF213234),
+    surfaceContainerHigh = Color(0xFF2B3C3E),
+    secondaryContainer = Color(0xFF344C50),
+    onSecondaryContainer = Color(0xFFD2E7EA),
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40
-
-    /* Other default colors to override
-    background = Color(0xFFFFFBFE),
-    surface = Color(0xFFFFFBFE),
+    primary = CalmLightPrimary,
     onPrimary = Color.White,
-    onSecondary = Color.White,
-    onTertiary = Color.White,
-    onBackground = Color(0xFF1C1B1F),
-    onSurface = Color(0xFF1C1B1F),
-    */
+    secondary = Color(0xFF405F64),
+    background = CalmLightBackground,
+    onBackground = CalmLightText,
+    surface = CalmLightSurface,
+    onSurface = CalmLightText,
+    surfaceVariant = Color(0xFFDCE7E8),
+    onSurfaceVariant = Color(0xFF36484B),
+    surfaceContainer = Color(0xFFECF2F2),
+    surfaceContainerHigh = Color(0xFFE0EBEC),
+    secondaryContainer = Color(0xFFD4E8EB),
+    onSecondaryContainer = Color(0xFF17383D),
 )
 
 @Composable
 fun KuvakommunikaatiosovellusMVPPrototyyppiTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val colorScheme = when {

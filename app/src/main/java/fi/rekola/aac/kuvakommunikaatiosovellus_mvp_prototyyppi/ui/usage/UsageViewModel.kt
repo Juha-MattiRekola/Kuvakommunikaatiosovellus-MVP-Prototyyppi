@@ -1,0 +1,227 @@
+package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.usage
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.AppSettings
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.EnlargeSpeed
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.StarterVocabulary
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.CardWithImages
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.FolderWithImages
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.UsageRepository
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordForms
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordFormsParser
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.audio.AudioFeedback
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.InputPolicy
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.TouchInputGuard
+import java.io.IOException
+import java.util.logging.Level
+import java.util.logging.Logger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+class UsageViewModel(
+    private val repository: UsageRepository,
+    private val audio: AudioFeedback,
+    private val inputGuard: TouchInputGuard,
+    private val haptic: (AppSettings) -> Unit,
+    private val wordFormsParser: WordFormsParser = WordFormsParser,
+) : ViewModel() {
+    private val mutableState = MutableStateFlow(UsageUiState())
+    val uiState = mutableState.asStateFlow()
+    private val folderId = MutableStateFlow(StarterVocabulary.ROOT_ID)
+    private var enlargement: Job? = null
+
+    init {
+        viewModelScope.launch {
+            try {
+                repository.initialize()
+                val initialSettings = repository.settings.first()
+                mutableState.update { it.copy(settings = initialSettings) }
+                observe(repository.settings) { settings ->
+                    copy(settings = settings, enlargedCard = enlargedCard.takeUnless {
+                        settings.enlargeSpeed == EnlargeSpeed.OFF
+                    })
+                }
+                observe(repository.observeCoreWords()) { copy(coreWords = it) }
+                observe(repository.observeActiveFolders()) { copy(allFolders = it) }
+                observe(audio.state) { copy(audioState = it) }
+                folderId.collectLatest { id ->
+                    combine(
+                        repository.observeFolder(id),
+                        repository.observeChildren(id),
+                        repository.observeFolderCards(id),
+                    ) { folder, folders, cards -> Triple(folder, folders, cards) }
+                        .catch { report("Kansion lataaminen epäonnistui.", it) }
+                        .collect { (folder, folders, cards) ->
+                            mutableState.update {
+                                it.copy(
+                                    isLoading = false, currentFolder = folder,
+                                    folders = folders, cards = cards,
+                                    errorMessage = if (folder == null) "Kansiota ei löydy." else it.errorMessage,
+                                )
+                            }
+                        }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                report("Aloitussanaston lataaminen epäonnistui.", error)
+            }
+        }
+    }
+
+    private fun <T> observe(flow: Flow<T>, update: UsageUiState.(T) -> UsageUiState) {
+        viewModelScope.launch {
+            flow.catch { report("Tietojen lukeminen epäonnistui.", it) }
+                .collect { value -> mutableState.update { it.update(value) } }
+        }
+    }
+
+    private fun report(message: String, error: Throwable) {
+        if (error is CancellationException) throw error
+        Logger.getLogger(UsageViewModel::class.java.name).log(Level.WARNING, message, error)
+        mutableState.update { it.copy(isLoading = false, errorMessage = message) }
+    }
+
+    fun beginPress(pointerId: Long): Boolean =
+        uiState.value.isReady && inputGuard.onPress(pointerId, InputPolicy.from(uiState.value.settings))
+
+    fun cancelPress(pointerId: Long) = inputGuard.cancelPress(pointerId)
+
+    fun releaseFolder(pointerId: Long, folder: FolderWithImages) =
+        activate(pointerId) {
+            openFolder(folder.folder.id)
+            haptic(uiState.value.settings)
+            if (uiState.value.settings.speakOnCardTap) audio.speakFolder(folder.folder)
+        }
+
+    fun releaseCard(pointerId: Long, card: CardWithImages) = activate(pointerId) { selectCard(card) }
+
+    fun releaseWordForm(pointerId: Long, form: String) = activate(pointerId) {
+        val source = uiState.value.supportedCard
+        if (source != null && form in uiState.value.wordForms.inflections) {
+            selectCard(source.copy(card = source.card.copy(
+                label = form, speechText = form, audioPath = null, audioStartMs = 0, audioEndMs = 0,
+            )), preserveForms = true)
+        }
+    }
+
+    /** Apuvälineen aktivointi on jo valmis painallus: kesto ohitetaan, muut estot säilyvät. */
+    fun accessibleCard(card: CardWithImages) = accessible { releaseCard(it, card) }
+    fun accessibleFolder(folder: FolderWithImages) = accessible { releaseFolder(it, folder) }
+    fun accessibleWordForm(form: String) = accessible { releaseWordForm(it, form) }
+
+    private fun accessible(release: (Long) -> Boolean): Boolean {
+        if (uiState.value.isReady && inputGuard.onPress(
+                Long.MIN_VALUE, InputPolicy.from(uiState.value.settings).copy(minPressDurationMs = 0),
+            )
+        ) return release(Long.MIN_VALUE)
+        return false
+    }
+
+    private fun activate(pointerId: Long, action: suspend () -> Unit): Boolean {
+        if (!inputGuard.onRelease(pointerId)) return false
+        viewModelScope.launch {
+            try {
+                action()
+            } catch (error: IOException) {
+                report("Äänen toistaminen epäonnistui.", error)
+            } catch (error: IllegalStateException) {
+                report("Valinta epäonnistui.", error)
+            } finally {
+                inputGuard.finishActivation()
+            }
+        }
+        return true
+    }
+
+    private suspend fun selectCard(card: CardWithImages, preserveForms: Boolean = false) {
+        val settings = uiState.value.settings
+        val forms = try {
+            wordFormsParser.parse(card.card.wordForms)
+        } catch (error: IllegalArgumentException) {
+            report("Sanan muotoja ei voitu näyttää.", error)
+            WordForms()
+        }
+        mutableState.update {
+            it.copy(
+                messageBarCards = if (settings.showMessageBar) it.messageBarCards + card else it.messageBarCards,
+                supportedCard = if (preserveForms) it.supportedCard else card,
+                wordForms = if (preserveForms) it.wordForms else forms,
+            )
+        }
+        enlargement?.cancel()
+        val duration = when (settings.enlargeSpeed) {
+            EnlargeSpeed.SLOW -> 1400L
+            EnlargeSpeed.MEDIUM -> 850L
+            EnlargeSpeed.FAST -> 450L
+            EnlargeSpeed.OFF -> 0L
+        }
+        mutableState.update { it.copy(enlargedCard = card.takeIf { duration > 0 }) }
+        if (duration > 0) enlargement = viewModelScope.launch {
+            delay(duration)
+            mutableState.update { it.copy(enlargedCard = null) }
+        }
+        haptic(settings)
+        if (settings.speakOnCardTap) audio.speakCard(card.card)
+    }
+
+    fun openFolder(id: Long) {
+        if (id == uiState.value.currentFolderId) return
+        val history = if (id == StarterVocabulary.ROOT_ID) emptyList()
+        else uiState.value.folderBackStack + uiState.value.currentFolderId
+        navigate(id, history)
+    }
+
+    fun goBack() {
+        if (!uiState.value.canGoBack) return
+        navigate(uiState.value.folderBackStack.lastOrNull() ?: StarterVocabulary.ROOT_ID,
+            uiState.value.folderBackStack.dropLast(1))
+    }
+
+    fun goHome() = navigate(StarterVocabulary.ROOT_ID, emptyList())
+
+    private fun navigate(id: Long, history: List<Long>) {
+        if (id == uiState.value.currentFolderId) return
+        mutableState.update {
+            it.copy(currentFolderId = id, folderBackStack = history, isLoading = true,
+                currentFolder = null, folders = emptyList(), cards = emptyList(),
+                supportedCard = null, wordForms = WordForms(), enlargedCard = null)
+        }
+        folderId.value = id
+    }
+
+    fun removeLastMessageCard() = mutableState.update { it.copy(messageBarCards = it.messageBarCards.dropLast(1)) }
+    fun clearMessageBar() = mutableState.update { it.copy(messageBarCards = emptyList()) }
+    fun flipMessageBar() = mutableState.update { it.copy(isMessageFlipped = !it.isMessageFlipped) }
+
+    fun speakSentence() {
+        val cards = uiState.value.messageBarCards.map { it.card }
+        if (cards.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                audio.speakSequence(cards)
+            } catch (error: IOException) {
+                report("Lauseen toistaminen epäonnistui.", error)
+            } catch (error: IllegalStateException) {
+                report("Lauseen toistaminen epäonnistui.", error)
+            }
+        }
+    }
+
+    fun resetInput() = inputGuard.reset()
+
+    override fun onCleared() {
+        inputGuard.reset()
+    }
+}

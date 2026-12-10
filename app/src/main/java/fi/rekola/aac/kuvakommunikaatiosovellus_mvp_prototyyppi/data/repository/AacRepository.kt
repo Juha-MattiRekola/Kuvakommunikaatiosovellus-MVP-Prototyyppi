@@ -1,0 +1,249 @@
+package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository
+
+import androidx.room.withTransaction
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.AppSettings
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.SettingsDataStore
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.AppDatabase
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.DatabaseSeeder
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KansioEntity
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvakorttiEntity
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvaresurssiEntity
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.VsdHotspotEntity
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.CardWithImages
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.FolderWithImages
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+
+/** Säilytä poistot muokkausistunnon pinossa ja palauta ne käänteisessä järjestyksessä. */
+data class DeletionSnapshot(
+    val folderIds: List<Long> = emptyList(),
+    val cardIds: List<Long> = emptyList(),
+    val hotspotIds: List<Long> = emptyList(),
+)
+
+/**
+ * UI käyttää vain tätä rajapintaa: Room on sisältöjen ja DataStore asetusten totuuslähde.
+ * Sisältövirrat odottavat esitäytön valmistumista ennen ensimmäistä arvoaan.
+ */
+class AacRepository(
+    private val database: AppDatabase,
+    private val settingsDataStore: SettingsDataStore,
+    private val seeder: DatabaseSeeder = DatabaseSeeder(database),
+) : UsageRepository {
+    private val folders = database.kansioDao()
+    private val cards = database.kuvakorttiDao()
+    private val images = database.kuvaresurssiDao()
+    private val hotspots = database.vsdHotspotDao()
+
+    override val settings: Flow<AppSettings> = settingsDataStore.settings
+
+    override suspend fun initialize() = seeder.ensureSeeded()
+
+    suspend fun updateSettings(transform: (AppSettings) -> AppSettings) = settingsDataStore.update(transform)
+
+    override fun observeChildren(parentId: Long?): Flow<List<FolderWithImages>> = seededFlow {
+        folders.observeChildren(parentId).map { rows -> rows.map { it.copy(images = it.sortedImages) } }
+    }
+
+    override fun observeActiveFolders(): Flow<List<FolderWithImages>> = seededFlow {
+        folders.observeActive().map { rows -> rows.map { it.copy(images = it.sortedImages) } }
+    }
+
+    override fun observeFolder(id: Long): Flow<FolderWithImages?> = seededFlow {
+        folders.observeById(id).map { it?.copy(images = it.sortedImages) }
+    }
+
+    /** Ydinsanat kuuluvat juurikansioon, mutta näkyvät vain observeCoreWords-virran palkissa. */
+    override fun observeFolderCards(folderId: Long): Flow<List<CardWithImages>> = seededFlow {
+        cards.observeFolderCards(folderId).map { rows -> rows.map { it.copy(images = it.sortedImages) } }
+    }
+
+    override fun observeCoreWords(): Flow<List<CardWithImages>> = seededFlow {
+        cards.observeCoreWords().map { rows -> rows.map { it.copy(images = it.sortedImages) } }
+    }
+
+    fun observeCard(id: Long): Flow<CardWithImages?> = seededFlow {
+        cards.observeById(id).map { it?.copy(images = it.sortedImages) }
+    }
+
+    fun observeHotspots(folderId: Long): Flow<List<VsdHotspotEntity>> =
+        seededFlow { hotspots.observeFolderHotspots(folderId) }
+
+    fun observeFolderImages(folderId: Long): Flow<List<KuvaresurssiEntity>> =
+        seededFlow { images.observeFolderImages(folderId) }
+
+    fun observeCardImages(cardId: Long): Flow<List<KuvaresurssiEntity>> =
+        seededFlow { images.observeCardImages(cardId) }
+
+    suspend fun insertFolder(folder: KansioEntity): Long = transaction {
+        require(!folder.isDeleted) { "Uusi kansio ei voi olla poistettu." }
+        folder.parentId?.let { requireActiveFolder(it) }
+        folders.insert(folder)
+    }
+
+    suspend fun updateFolder(folder: KansioEntity) = transaction {
+        val previous = requireNotNull(folders.getById(folder.id)) { "Kansiota ei löydy." }
+        require(previous.isDeleted == folder.isDeleted) { "Käytä poistamiseen ja palauttamiseen omia toimintoja." }
+        folder.parentId?.let { parentId ->
+            requireActiveFolder(parentId)
+            require(parentId !in folders.subtreeIds(folder.id)) { "Kansiota ei voi siirtää oman alikansionsa sisään." }
+        }
+        check(folders.update(folder) == 1) { "Kansion tallentaminen epäonnistui." }
+    }
+
+    suspend fun insertCard(card: KuvakorttiEntity): Long = transaction {
+        require(!card.isDeleted) { "Uusi kuvakortti ei voi olla poistettu." }
+        requireActiveFolder(card.folderId)
+        cards.insert(card)
+    }
+
+    suspend fun updateCard(card: KuvakorttiEntity) = transaction {
+        val previous = requireNotNull(cards.getById(card.id)) { "Kuvakorttia ei löydy." }
+        require(previous.isDeleted == card.isDeleted) { "Käytä poistamiseen ja palauttamiseen omia toimintoja." }
+        requireActiveFolder(card.folderId)
+        check(cards.update(card) == 1) { "Kuvakortin tallentaminen epäonnistui." }
+    }
+
+    suspend fun insertImage(image: KuvaresurssiEntity): Long = transaction {
+        requireActiveImageOwner(image)
+        images.insert(image)
+    }
+
+    suspend fun updateImage(image: KuvaresurssiEntity) = transaction {
+        requireActiveImageOwner(image)
+        check(images.update(image) == 1) { "Kuvan tallentaminen epäonnistui." }
+    }
+
+    suspend fun insertHotspot(hotspot: VsdHotspotEntity): Long = transaction {
+        require(!hotspot.isDeleted) { "Uusi alue ei voi olla poistettu." }
+        requireActiveFolder(hotspot.folderId)
+        hotspot.targetId?.let { requireActiveFolder(it) }
+        hotspots.insert(hotspot)
+    }
+
+    suspend fun updateHotspot(hotspot: VsdHotspotEntity) = transaction {
+        val previous = requireNotNull(hotspots.getById(hotspot.id)) { "Aluetta ei löydy." }
+        require(previous.isDeleted == hotspot.isDeleted) { "Käytä poistamiseen ja palauttamiseen omia toimintoja." }
+        requireActiveFolder(hotspot.folderId)
+        hotspot.targetId?.let { requireActiveFolder(it) }
+        check(hotspots.update(hotspot) == 1) { "Alueen tallentaminen epäonnistui." }
+    }
+
+    suspend fun softDeleteFolder(id: Long): DeletionSnapshot = transaction {
+        requireActiveFolder(id)
+        val subtree = folders.subtreeIds(id)
+        val snapshot = DeletionSnapshot(
+            folderIds = folders.activeIds(subtree),
+            cardIds = cards.activeIdsInFolders(subtree),
+            hotspotIds = hotspots.activeIdsInFolders(subtree),
+        )
+        snapshot.folderIds.forEach { folders.softDelete(it) }
+        snapshot.cardIds.forEach { cards.softDelete(it) }
+        snapshot.hotspotIds.forEach { hotspots.softDelete(it) }
+        snapshot
+    }
+
+    suspend fun softDeleteCard(id: Long): DeletionSnapshot = transaction {
+        requireActiveCard(id)
+        check(cards.softDelete(id) == 1) { "Kuvakortin poistaminen epäonnistui." }
+        DeletionSnapshot(cardIds = listOf(id))
+    }
+
+    suspend fun softDeleteHotspot(id: Long): DeletionSnapshot = transaction {
+        val hotspot = requireNotNull(hotspots.getById(id)) { "Aluetta ei löydy." }
+        require(!hotspot.isDeleted) { "Alue on jo poistettu." }
+        check(hotspots.softDelete(id) == 1) { "Alueen poistaminen epäonnistui." }
+        DeletionSnapshot(hotspotIds = listOf(id))
+    }
+
+    suspend fun restore(snapshot: DeletionSnapshot) = transaction {
+        snapshot.folderIds.forEach { id ->
+            val folder = requireNotNull(folders.getById(id)) { "Palautettavaa kansiota ei löydy." }
+            folder.parentId?.let { parent ->
+                if (parent !in snapshot.folderIds) requireActiveFolder(parent)
+            }
+            check(folders.restore(id) == 1) { "Kansion palauttaminen epäonnistui." }
+        }
+        snapshot.cardIds.forEach { id ->
+            val card = requireNotNull(cards.getById(id)) { "Palautettavaa kuvakorttia ei löydy." }
+            requireActiveFolder(card.folderId)
+            check(cards.restore(id) == 1) { "Kuvakortin palauttaminen epäonnistui." }
+        }
+        snapshot.hotspotIds.forEach { id ->
+            val hotspot = requireNotNull(hotspots.getById(id)) { "Palautettavaa aluetta ei löydy." }
+            requireActiveFolder(hotspot.folderId)
+            check(hotspots.restore(id) == 1) { "Alueen palauttaminen epäonnistui." }
+        }
+    }
+
+    suspend fun deleteFolder(id: Long): Set<String> = removingMedia {
+        check(folders.delete(requireNotNull(folders.getById(id)) { "Kansiota ei löydy." }) == 1) {
+            "Kansion poistaminen epäonnistui."
+        }
+    }
+
+    suspend fun deleteCard(id: Long): Set<String> = removingMedia {
+        check(cards.delete(requireNotNull(cards.getById(id)) { "Kuvakorttia ei löydy." }) == 1) {
+            "Kuvakortin poistaminen epäonnistui."
+        }
+    }
+
+    /** Kuvilla ei ole omaa soft delete -kenttää; omistajan poisto ja kumoaminen säilyttävät kuvat. */
+    suspend fun deleteImage(id: Long): Set<String> = removingMedia {
+        check(images.delete(requireNotNull(images.getById(id)) { "Kuvaa ei löydy." }) == 1) {
+            "Kuvan poistaminen epäonnistui."
+        }
+    }
+
+    suspend fun deleteHotspot(id: Long): Set<String> = removingMedia {
+        check(hotspots.delete(requireNotNull(hotspots.getById(id)) { "Aluetta ei löydy." }) == 1) {
+            "Alueen poistaminen epäonnistui."
+        }
+    }
+
+    /**
+     * Kutsu muokkaustilasta poistuttaessa ja tyhjennä sitten kumoamispino.
+     * Palauttaa transaktion jälkeen poistettavien, enää viittaamattomien tiedostojen suhteelliset
+     * polut (ei icon:-tunnisteita). Kutsuja siivoaa tiedostot filesDir-hakemistosta.
+     * Myös kaskadipoistot huomioidaan; muualla käytettyä mediaa ei palauteta.
+     */
+    suspend fun purgeDeleted(): Set<String> = removingMedia {
+        hotspots.purgeDeleted()
+        cards.purgeDeleted()
+        folders.purgeDeleted()
+    }
+
+    private suspend fun requireActiveFolder(id: Long) {
+        val folder = requireNotNull(folders.getById(id)) { "Kansiota ei löydy." }
+        require(!folder.isDeleted) { "Kansio on poistettu." }
+    }
+
+    private suspend fun requireActiveCard(id: Long) {
+        val card = requireNotNull(cards.getById(id)) { "Kuvakorttia ei löydy." }
+        require(!card.isDeleted) { "Kuvakortti on poistettu." }
+        requireActiveFolder(card.folderId)
+    }
+
+    private suspend fun requireActiveImageOwner(image: KuvaresurssiEntity) {
+        image.folderId?.let { requireActiveFolder(it) }
+        image.cardId?.let { requireActiveCard(it) }
+    }
+
+    private fun <T> seededFlow(source: () -> Flow<T>): Flow<T> = flow {
+        initialize()
+        emitAll(source())
+    }
+
+    private suspend fun <T> transaction(action: suspend () -> T): T {
+        initialize()
+        return database.withTransaction { action() }
+    }
+
+    private suspend fun removingMedia(action: suspend () -> Unit): Set<String> = transaction {
+        val before = images.referencedMediaPaths().toSet()
+        action()
+        (before - images.referencedMediaPaths().toSet()).filterNot { it.startsWith("icon:") }.toSet()
+    }
+}

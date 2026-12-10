@@ -1,0 +1,308 @@
+package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.audio
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.util.Log
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.AppSettings
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KansioEntity
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvakorttiEntity
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.media.MediaStorageManager
+import java.io.File
+import java.io.IOException
+import java.util.Locale
+import java.util.UUID
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+data class AudioFeedbackState(
+    val isTtsReady: Boolean = false,
+    val finnishVoiceAvailable: Boolean = false,
+    val isSpeaking: Boolean = false,
+    val errorMessage: String? = null,
+)
+
+interface AudioFeedback {
+    val state: StateFlow<AudioFeedbackState>
+
+    /** Komennot käynnistävät asynkronisen toiston; valmistumista ja virheitä seurataan state-virrasta. */
+    suspend fun speakCard(card: KuvakorttiEntity)
+    suspend fun speakFolder(folder: KansioEntity)
+    suspend fun speakSequence(cards: List<KuvakorttiEntity>)
+    suspend fun stop()
+    suspend fun release()
+}
+
+/**
+ * Yksi toisto kerrallaan, myös viestipalkissa. Uusi komento odottaa edellisen siivouksen.
+ * Asetukset luetaan repositorysta kerran lausetta kohti. Ilman suomen ääntä äänitteet
+ * toimivat edelleen; muuta kieltä ei käytetä huomaamatta suomen sijaan.
+ */
+class AudioFeedbackService(
+    context: Context,
+    private val storage: MediaStorageManager,
+    private val settings: Flow<AppSettings>,
+) : AudioFeedback {
+    private data class Item(
+        val text: String,
+        val path: String?,
+        val startMs: Int,
+        val endMs: Int,
+        val card: KuvakorttiEntity? = null,
+    )
+
+    private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val commands = Mutex()
+    private val handler = Handler(Looper.getMainLooper())
+    private val audioManager = appContext.getSystemService(AudioManager::class.java)
+    private val attributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+    private val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+        .setAudioAttributes(attributes)
+        .setOnAudioFocusChangeListener({ change ->
+            if (change == AudioManager.AUDIOFOCUS_LOSS ||
+                change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
+                change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
+            ) {
+                mutableState.value = mutableState.value.copy(errorMessage = "Äänentoisto keskeytyi.")
+                playback?.cancel()
+            }
+        }, handler)
+        .build()
+    private val mutableState = MutableStateFlow(AudioFeedbackState())
+    override val state = mutableState.asStateFlow()
+    private val ttsInitialized = CompletableDeferred<Boolean>()
+    private var tts: TextToSpeech? = null
+    private var utterance: Pair<String, CancellableContinuation<Unit>>? = null
+    private var playback: Job? = null
+    private var released = false
+
+    init {
+        scope.launch {
+            tts = TextToSpeech(appContext) { status ->
+                handler.post { if (!released) initializeTts(status) }
+            }
+        }
+    }
+
+    private fun initializeTts(status: Int) {
+        val engine = tts
+        if (released || engine == null) return
+        if (status != TextToSpeech.SUCCESS) {
+            mutableState.value = mutableState.value.copy(errorMessage = "Puhepalvelua ei voitu käynnistää.")
+            ttsInitialized.complete(false)
+            return
+        }
+        engine.setAudioAttributes(attributes)
+        val language = engine.setLanguage(Locale.forLanguageTag("fi-FI"))
+        val available = language >= TextToSpeech.LANG_AVAILABLE
+        // Suosi asennettua ääntä, joka toimii myös ilman verkkoyhteyttä.
+        engine.voices?.firstOrNull {
+            it.locale.language == "fi" && !it.isNetworkConnectionRequired
+        }?.let { engine.voice = it }
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) = Unit
+            override fun onDone(utteranceId: String?) = completeUtterance(utteranceId, null)
+
+            @Deprecated("Androidin vanhan TTS-rajapinnan takaisinkutsu")
+            override fun onError(utteranceId: String?) =
+                completeUtterance(utteranceId, IOException("Puheen toistaminen epäonnistui."))
+
+            override fun onError(utteranceId: String?, errorCode: Int) =
+                completeUtterance(utteranceId, IOException("Puheen toistaminen epäonnistui ($errorCode)."))
+        })
+        mutableState.value = mutableState.value.copy(
+            isTtsReady = true,
+            finnishVoiceAvailable = available,
+            errorMessage = if (available) null else "Suomenkielinen puheääni puuttuu. Asenna se laitteen asetuksista.",
+        )
+        ttsInitialized.complete(available)
+    }
+
+    private fun completeUtterance(id: String?, error: IOException?) {
+        scope.launch {
+            val pending = utterance
+            if (pending != null && pending.first == id) {
+                utterance = null
+                if (pending.second.isActive) {
+                    if (error == null) pending.second.resume(Unit) else pending.second.resumeWithException(error)
+                }
+            }
+        }
+    }
+
+    override suspend fun speakCard(card: KuvakorttiEntity) = speakSequence(listOf(card))
+
+    override suspend fun speakFolder(folder: KansioEntity) =
+        replace(listOf(Item(folder.title, folder.audioPath, folder.audioStartMs, folder.audioEndMs)))
+
+    override suspend fun speakSequence(cards: List<KuvakorttiEntity>) = replace(cards.map {
+        Item(it.speechText?.takeIf(String::isNotBlank) ?: it.label, it.audioPath, it.audioStartMs, it.audioEndMs, it)
+    })
+
+    private suspend fun replace(items: List<Item>) = withContext(Dispatchers.Main.immediate) {
+        commands.withLock {
+            check(!released) { "Äänipalvelu on jo suljettu." }
+            playback?.cancelAndJoin()
+            playback = null
+            if (items.isNotEmpty()) {
+                playback = scope.launch { play(items) }
+            }
+        }
+    }
+
+    private suspend fun play(items: List<Item>) {
+        var focused = false
+        try {
+            mutableState.value = mutableState.value.copy(isSpeaking = true, errorMessage = null)
+            val currentSettings = settings.first()
+            if (audioManager.requestAudioFocus(focusRequest) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                throw IOException("Äänentoisto ei ole nyt käytettävissä.")
+            }
+            focused = true
+            for (item in items) {
+                val params = AudioParams.combine(currentSettings, item.card)
+                val file = item.path?.takeIf(String::isNotBlank)?.let { storage.resolve(it) }
+                if (file != null && file.isFile) {
+                    playRecording(file, item.startMs, item.endMs, params.volume)
+                } else {
+                    speakText(item.text, params)
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: IOException) {
+            report(error)
+        } catch (error: IllegalArgumentException) {
+            report(error)
+        } catch (error: IllegalStateException) {
+            report(error)
+        } catch (error: SecurityException) {
+            report(error)
+        } finally {
+            utterance = null
+            tts?.stop()
+            if (focused) audioManager.abandonAudioFocusRequest(focusRequest)
+            mutableState.value = mutableState.value.copy(isSpeaking = false)
+        }
+    }
+
+    private suspend fun speakText(text: String, params: AudioParams) {
+        if (withTimeoutOrNull(10_000) { ttsInitialized.await() } != true) {
+            throw IOException("Suomenkielinen puheääni ei ole käytettävissä. Tarkista laitteen puheasetukset.")
+        }
+        val engine = checkNotNull(tts)
+        if (engine.setSpeechRate(params.speechRate) == TextToSpeech.ERROR ||
+            engine.setPitch(params.speechPitch) == TextToSpeech.ERROR
+        ) throw IOException("Puheasetuksia ei voitu ottaa käyttöön.")
+        suspendCancellableCoroutine<Unit> { continuation ->
+            val id = UUID.randomUUID().toString()
+            utterance = id to continuation
+            val bundle = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, params.volume) }
+            if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, bundle, id) == TextToSpeech.ERROR) {
+                utterance = null
+                continuation.resumeWithException(IOException("Puheen toistaminen epäonnistui."))
+            }
+        }
+    }
+
+    private suspend fun playRecording(file: File, startMs: Int, endMs: Int, volume: Float) {
+        val player = MediaPlayer()
+        val prepared = CompletableDeferred<Unit>()
+        val seeked = CompletableDeferred<Unit>()
+        val completed = CompletableDeferred<Unit>()
+        try {
+            player.setAudioAttributes(attributes)
+            player.setVolume(volume, volume)
+            player.setOnPreparedListener { prepared.complete(Unit) }
+            player.setOnSeekCompleteListener { seeked.complete(Unit) }
+            player.setOnCompletionListener { completed.complete(Unit) }
+            player.setOnErrorListener { _, what, extra ->
+                val error = IOException("Äänitteen toistaminen epäonnistui ($what, $extra).")
+                prepared.completeExceptionally(error)
+                seeked.completeExceptionally(error)
+                completed.completeExceptionally(error)
+                true
+            }
+            player.setDataSource(file.absolutePath)
+            player.prepareAsync()
+            prepared.await()
+            val start = startMs.coerceAtLeast(0)
+            val end = if (endMs > startMs) endMs.coerceAtMost(player.duration) else player.duration
+            if (start >= end) throw IOException("Äänitteen rajaus on tyhjä tai tiedoston ulkopuolella.")
+            player.seekTo(start.toLong(), MediaPlayer.SEEK_CLOSEST)
+            seeked.await()
+            player.start()
+            while (!completed.isCompleted) {
+                val remaining = end - player.currentPosition
+                if (remaining <= 0) break
+                delay(remaining.toLong().coerceIn(1, 20))
+            }
+            if (completed.isCompleted) completed.await() else player.pause()
+        } finally {
+            player.release()
+        }
+    }
+
+    private fun report(error: Exception) {
+        Log.e("AudioFeedbackService", "Äänentoisto epäonnistui.", error)
+        mutableState.value = mutableState.value.copy(errorMessage =
+            "Äänentoisto epäonnistui. Tarkista laitteen puheasetukset ja äänitiedosto.",
+        )
+    }
+
+    override suspend fun stop() = withContext(Dispatchers.Main.immediate) {
+        commands.withLock {
+            playback?.cancelAndJoin()
+            playback = null
+        }
+    }
+
+    override suspend fun release() = withContext(NonCancellable + Dispatchers.Main.immediate) {
+        commands.withLock {
+            if (!released) {
+                playback?.cancelAndJoin()
+                playback = null
+                released = true
+                tts?.shutdown()
+                tts = null
+                mutableState.value = mutableState.value.copy(
+                    isTtsReady = false, finnishVoiceAvailable = false, isSpeaking = false,
+                )
+                scope.cancel()
+            }
+        }
+    }
+}
