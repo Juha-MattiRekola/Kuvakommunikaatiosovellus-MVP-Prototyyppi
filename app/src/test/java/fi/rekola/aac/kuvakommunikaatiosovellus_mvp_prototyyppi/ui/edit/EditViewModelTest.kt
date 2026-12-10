@@ -76,6 +76,22 @@ class EditViewModelTest {
         assertEquals(1, vm.uiState.value.cards.size) // Myös ydinsanat ovat muokattavissa.
     }
 
+    @Test fun `backup restore clears old undo and returns to a usable root without ending session`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.selectCard(10)
+        vm.deleteSelected(); runCurrent()
+        assertEquals(1, vm.uiState.value.undoCount)
+        vm.onBackupRestored(); runCurrent()
+        assertEquals(0, vm.uiState.value.undoCount)
+        assertEquals(1L, vm.uiState.value.currentFolderId)
+        assertTrue(vm.uiState.value.sessionUnlocked)
+        assertFalse(vm.uiState.value.loading)
+        assertNotNull(vm.uiState.value.currentFolder)
+        vm.onBackupRestored(); runCurrent()
+        assertNotNull(vm.uiState.value.currentFolder)
+        assertFalse(vm.uiState.value.loading)
+    }
+
     @Test fun `creation stays a draft until automatic save`() = runTest(dispatcher) {
         start(); runCurrent()
         vm.newContent(false)

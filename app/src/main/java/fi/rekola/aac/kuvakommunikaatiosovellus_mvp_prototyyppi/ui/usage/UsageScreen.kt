@@ -1,6 +1,11 @@
 package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.usage
 
 import android.content.res.Configuration
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.os.SystemClock
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -21,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
@@ -44,8 +50,24 @@ fun UsageScreen(
     onEditSwipe: () -> Unit = onRequestEdit,
 ) {
     var categories by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    var lastExitPress by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(state.currentFolderId, categories) { lastExitPress = null }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    BackHandler(state.canGoBack && !categories) { viewModel.goBack() }
+    BackHandler(!categories) {
+        if (state.canGoBack) {
+            lastExitPress = null
+            viewModel.goBack()
+        } else {
+            val now = SystemClock.elapsedRealtime()
+            if (lastExitPress?.let { now - it in 0..2000 } == true) {
+                context.findActivity()?.finish()
+            } else {
+                lastExitPress = now
+                Toast.makeText(context, "Paina uudelleen poistuaksesi", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     DisposableEffect(viewModel) {
         onDispose { viewModel.resetInput() }
     }
@@ -127,6 +149,12 @@ fun UsageScreen(
             }
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @Composable

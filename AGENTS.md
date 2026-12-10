@@ -25,3 +25,15 @@ Lue aina arkkitehtuuri-, tietomalli- ja saavutettavuusvaatimukset tiedostosta `.
 - Tekstikenttien ulkopuolinen kosketus ja Valmis-näppäin sulkevat syötön myös symbolihaussa ja lukitusdialogissa. Kosketuksen tarkkailu ei saa kuluttaa muiden säätimien eleitä.
 - Poistot ovat pehmeitä ja kumottavissa erä kerrallaan. Poistu muokkaustilasta tekee pysyvän siivouksen; asetuksissa käyminen ei päätä istuntoa. Asetusten varsinainen editori kuuluu vaiheeseen 5.
 - CameraX ja galleria tallentavat kuvat sisäiseen tallennustilaan. Kamera- ja mikrofoniluvat pyydetään vasta toimintoa käytettäessä.
+
+## Vaihe 5: asetukset, vakaus ja varmuuskopiot
+- Asetukset avataan muokkaustilan yläpalkista. Paluu asetuksista ei lukitse istuntoa eikä tyhjennä poistojen kumoamispinoa. Onnistunut varmuuskopion palautus tyhjentää vanhan sisällön valinnat ja kumoamispinon sekä palaa aloituskansioon.
+- Asetukset tallentuvat Preferences DataStoreen. PIN vaihdetaan erillisellä tallennuksella, ja siinä on oltava neljä numeroa. Kytkinskannauksen asetuksia ei näytetä ennen vaihetta 6.
+- Lepotilan eston aikajakso lasketaan viimeisimmästä käyttäjän toiminnasta. Kellonaikaraja koskee jokaista päivää erikseen: rajan jälkeen esto on pois päältä, ja seuraavan vuorokauden alussa se on jälleen voimassa rajaan asti. Keskiyön raja tarkoittaa, ettei estoa ole.
+- Käyttötilan aloitussivulta poistutaan kahdella järjestelmän Takaisin-painalluksella enintään kahden sekunnin välein. Kansioiden sisäinen paluunavigointi säilyy ennallaan.
+- SAF-vienti ja -palautus käyttävät ZIP-tiedostoa ilman omaa pilvipalvelinta. Google Drive on käytettävissä, jos laitteessa on sitä tukeva tiedostopalvelu. Käyttäjä voi valita myös laitteen tallennustilan.
+- Arkiston versio 1 sisältää `backup_data.json`-tiedoston (skeemaversio ja neljän taulun aktiiviset rivit), `settings.json`-tiedoston (kaikki AppSettings-kentät) sekä viitatut `images/`- ja `audio/`-tiedostot. Sisäiset `icon:`-tunnisteet säilyvät sellaisinaan. Poistettuun kohdekansioon osoittavan aktiivisen alueen `target_id` viedään tyhjänä.
+- ZIP-tiedostoa ei salata: se sisältää myös PIN-koodin ja henkilökohtaisen median. Säilytä varmuuskopiot turvallisessa paikassa.
+- Palautus tarkistaa arkiston, polut, rakenteen, asetukset, viitteet ja mediat ennen tietojen vaihtoa. Kansiot lisätään iteratiivisesti yläkansio ensin. Roomin tietojen vaihto tehdään yhdessä transaktiossa; epäonnistuneen vaihdon asetukset perutaan. Uusi media saa yksilölliset polut, joten vanhaa mediaa ei ylikirjoiteta. Vanhoja mediatiedostoja ei poisteta palautuksen yhteydessä.
+- Palautuksen enimmäiskoko on 512 MiB pakattuna ja purettuna, rakennetiedoston enimmäiskoko 16 MiB ja arkiston enimmäismäärä 20 000 merkintää. Työkansio on sovelluksen välimuistissa. Sovelluksen prosessin tappaminen kesken Roomin ja DataStoren erillisten tallennusten ei kuulu näiden kahden tietovaraston yhteiseen transaktiotakuuseen.
+- ZIP-palvelun JVM-testit käyttävät vain testiriippuvuutena `org.json:json`-kirjastoa. Sovelluksessa käytetään Androidin omaa `org.json`-toteutusta. Laitetestit kattavat lisäksi Roomin todelliset vierasavaimet ja palautustransaktion.

@@ -1,6 +1,7 @@
 package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi
 
 import android.os.Bundle
+import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -13,29 +14,23 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.KeepScreenOnMode
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.KeepScreenOnEvaluator
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.navigation.AacNavHost
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.theme.KuvakommunikaatiosovellusMVPPrototyyppiTheme
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.usage.UsageViewModel
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.edit.EditViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.time.Duration
 import java.time.LocalDateTime
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
-private data class ScreenOnPolicy(
-    val mode: KeepScreenOnMode,
-    val minutes: Int,
-    val hour: Int,
-    val minute: Int,
-)
-
 class MainActivity : ComponentActivity() {
+    private var lastActivity = LocalDateTime.now()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -55,29 +50,12 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 try {
-                    usageViewModel.uiState.map {
-                        with(it.settings) {
-                            ScreenOnPolicy(keepScreenOnMode, keepScreenOnMinutes,
-                                keepScreenOnUntilHour, keepScreenOnUntilMinute)
-                        }
-                    }.distinctUntilChanged().collectLatest { policy ->
-                        val mode = policy.mode
-                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                        val now = LocalDateTime.now()
-                        val durationMs = when (mode) {
-                            KeepScreenOnMode.OFF -> 0L
-                            KeepScreenOnMode.ALWAYS -> Long.MAX_VALUE
-                            KeepScreenOnMode.DURATION -> policy.minutes * 60_000L
-                            KeepScreenOnMode.UNTIL_TIME -> Duration.between(
-                                now, now.withHour(policy.hour).withMinute(policy.minute).withSecond(0).withNano(0),
-                            ).toMillis().coerceAtLeast(0L)
-                        }
-                        if (durationMs > 0) {
-                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                            if (mode != KeepScreenOnMode.ALWAYS) {
-                                delay(durationMs)
-                                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                            }
+                    usageViewModel.uiState.map { it.settings }.distinctUntilChanged().collectLatest { settings ->
+                        while (true) {
+                            if (KeepScreenOnEvaluator.shouldKeepScreenOn(settings, LocalDateTime.now(), lastActivity))
+                                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            delay(250L)
                         }
                     }
                 } finally {
@@ -90,6 +68,16 @@ class MainActivity : ComponentActivity() {
                 AacNavHost(usageViewModel, editViewModel, container, Modifier.safeDrawingPadding())
             }
         }
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        lastActivity = LocalDateTime.now()
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        lastActivity = LocalDateTime.now()
     }
 
     override fun onStop() {

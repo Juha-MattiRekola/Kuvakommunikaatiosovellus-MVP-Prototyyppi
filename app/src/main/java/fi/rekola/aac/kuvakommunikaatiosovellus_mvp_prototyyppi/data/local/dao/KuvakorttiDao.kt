@@ -12,6 +12,12 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface KuvakorttiDao {
+    @Query("SELECT * FROM kuvakortti WHERE is_deleted = 0")
+    suspend fun exportActive(): List<KuvakorttiEntity>
+
+    @Query("DELETE FROM kuvakortti")
+    suspend fun deleteAll()
+
     @Transaction
     @Query("""
         SELECT * FROM kuvakortti WHERE folder_id = :folderId

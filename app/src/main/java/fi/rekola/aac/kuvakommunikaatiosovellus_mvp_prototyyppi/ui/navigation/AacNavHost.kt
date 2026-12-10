@@ -1,13 +1,11 @@
 package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.navigation
 
-import androidx.compose.foundation.layout.*
-import androidx.activity.compose.BackHandler
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -16,6 +14,8 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.usage.UsageScr
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.usage.UsageViewModel
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.di.AppContainer
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.edit.*
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.settings.SettingsScreen
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.settings.SettingsViewModel
 
 object UsageRoute { const val route = "usage" }
 object EditRoute { const val route = "edit" }
@@ -64,11 +64,27 @@ fun AacNavHost(viewModel: UsageViewModel, editViewModel: EditViewModel, containe
             } else LockedDestination { returnToUsage() }
         }
         composable(SettingsRoute.route) {
-            if (editState.sessionUnlocked) PlaceholderScreen(
-                title = "Asetukset",
-                description = "Sovelluksen asetusten muokkaus lisätään vaiheessa 5.",
-                onBack = { navController.popBackStack() },
-            ) else LockedDestination { returnToUsage() }
+            if (editState.sessionUnlocked) {
+                val settingsViewModel: SettingsViewModel = viewModel(factory = viewModelFactory {
+                    initializer {
+                        SettingsViewModel(
+                            settings = container.repository.settings,
+                            updateSettings = container.repository::updateSettings,
+                            audio = container.audioFeedbackService,
+                            exportArchive = container.backupArchiveService::exportArchive,
+                            restoreArchive = {
+                                container.audioFeedbackService.stop()
+                                container.backupArchiveService.restoreArchive(it)
+                            },
+                            onRestored = {
+                                editViewModel.onBackupRestored()
+                                viewModel.onBackupRestored()
+                            },
+                        )
+                    }
+                })
+                SettingsScreen(settingsViewModel) { navController.popBackStack() }
+            } else LockedDestination { returnToUsage() }
         }
     }
     if (protectionVisible) EditProtectionDialog(state.settings, { protectionVisible = false }) {
@@ -80,18 +96,4 @@ fun AacNavHost(viewModel: UsageViewModel, editViewModel: EditViewModel, containe
 @Composable
 private fun LockedDestination(onBack: () -> Unit) {
     LaunchedEffect(Unit) { onBack() }
-}
-
-@Composable
-private fun PlaceholderScreen(title: String, description: String, onBack: () -> Unit, onSettings: (() -> Unit)? = null) {
-    BackHandler(onBack = onBack)
-    Surface(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterVertically)) {
-            Text(title, style = MaterialTheme.typography.headlineMedium)
-            Text(description)
-            if (onSettings != null) Button(onSettings, Modifier.heightIn(min = 48.dp)) { Text("Asetukset") }
-            Button(onBack, Modifier.heightIn(min = 48.dp)) { Text("Takaisin") }
-        }
-    }
 }

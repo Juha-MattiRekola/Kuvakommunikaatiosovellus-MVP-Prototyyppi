@@ -54,6 +54,19 @@ class EditViewModel(
     }
     fun lockSession() = state.update { it.copy(sessionUnlocked = false) }
 
+    fun onBackupRestored() {
+        undo.clear()
+        draftMedia.clear()
+        obsoleteMedia.clear()
+        inputGuard.reset()
+        state.update {
+            it.copy(drafts = emptyList(), draftIndex = 0, pendingImages = emptyList(),
+                undoCount = 0, selectedFolders = emptySet(), selectedCards = emptySet(),
+                selectionMode = false, errorMessage = null)
+        }
+        navigate(StarterVocabulary.ROOT_ID, emptyList())
+    }
+
     fun activate(action: () -> Unit) {
         if (state.value.busy) return
         val pointer = Long.MIN_VALUE

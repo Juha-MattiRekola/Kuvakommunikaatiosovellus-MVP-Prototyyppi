@@ -12,6 +12,15 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface KansioDao {
+    @Query("SELECT * FROM kansio WHERE is_deleted = 0")
+    suspend fun exportActive(): List<KansioEntity>
+
+    @Query("DELETE FROM kansio")
+    suspend fun deleteAll()
+
+    @Query("UPDATE kansio SET parent_id = NULL")
+    suspend fun detachParents()
+
     @Transaction
     @Query("SELECT * FROM kansio WHERE parent_id IS :parentId AND is_deleted = 0 ORDER BY sort_order ASC, id ASC")
     fun observeChildren(parentId: Long?): Flow<List<FolderWithImages>>

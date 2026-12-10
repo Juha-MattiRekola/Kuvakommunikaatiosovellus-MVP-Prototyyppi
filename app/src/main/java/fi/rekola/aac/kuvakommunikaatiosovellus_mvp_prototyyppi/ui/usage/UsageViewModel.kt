@@ -221,6 +221,16 @@ class UsageViewModel(
 
     fun resetInput() = inputGuard.reset()
 
+    fun onBackupRestored() {
+        resetInput()
+        enlargement?.cancel()
+        mutableState.update {
+            it.copy(messageBarCards = emptyList(), isMessageFlipped = false,
+                supportedCard = null, wordForms = WordForms(), enlargedCard = null, errorMessage = null)
+        }
+        goHome()
+    }
+
     override fun onCleared() {
         inputGuard.reset()
     }

@@ -93,6 +93,22 @@ class UsageViewModelTest {
         assertFalse(vm.beginPress(3))
     }
 
+    @Test fun `backup restore clears old messages word forms and navigation`() = runTest(dispatcher) {
+        runCurrent()
+        tap()
+        vm.flipMessageBar()
+        vm.openFolder(2); runCurrent()
+        vm.onBackupRestored(); runCurrent()
+        assertEquals(1L, vm.uiState.value.currentFolderId)
+        assertTrue(vm.uiState.value.folderBackStack.isEmpty())
+        assertTrue(vm.uiState.value.messageBarCards.isEmpty())
+        assertFalse(vm.uiState.value.isMessageFlipped)
+        assertNull(vm.uiState.value.supportedCard)
+        assertNull(vm.uiState.value.enlargedCard)
+        assertNotNull(vm.uiState.value.currentFolder)
+        assertFalse(vm.uiState.value.isLoading)
+    }
+
     @Test fun `message cards can be appended removed cleared flipped and spoken in order`() = runTest(dispatcher) {
         runCurrent()
         tap()

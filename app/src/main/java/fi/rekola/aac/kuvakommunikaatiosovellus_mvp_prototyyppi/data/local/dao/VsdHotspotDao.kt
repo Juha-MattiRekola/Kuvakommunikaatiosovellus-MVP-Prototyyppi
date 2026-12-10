@@ -10,6 +10,12 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface VsdHotspotDao {
+    @Query("SELECT * FROM vsd_hotspot WHERE is_deleted = 0")
+    suspend fun exportActive(): List<VsdHotspotEntity>
+
+    @Query("DELETE FROM vsd_hotspot")
+    suspend fun deleteAll()
+
     @Query("SELECT * FROM vsd_hotspot WHERE folder_id = :folderId AND is_deleted = 0 ORDER BY scan_index ASC, id ASC")
     fun observeFolderHotspots(folderId: Long): Flow<List<VsdHotspotEntity>>
 

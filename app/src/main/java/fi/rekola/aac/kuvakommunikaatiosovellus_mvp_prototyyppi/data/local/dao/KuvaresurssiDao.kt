@@ -10,6 +10,17 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface KuvaresurssiDao {
+    @Query("""
+        SELECT i.* FROM kuvaresurssi i
+        LEFT JOIN kansio f ON f.id = i.folder_id
+        LEFT JOIN kuvakortti c ON c.id = i.card_id
+        WHERE f.is_deleted = 0 OR c.is_deleted = 0
+    """)
+    suspend fun exportActive(): List<KuvaresurssiEntity>
+
+    @Query("DELETE FROM kuvaresurssi")
+    suspend fun deleteAll()
+
     @Query("DELETE FROM kuvaresurssi WHERE card_id = :id")
     suspend fun deleteCardImages(id: Long)
 

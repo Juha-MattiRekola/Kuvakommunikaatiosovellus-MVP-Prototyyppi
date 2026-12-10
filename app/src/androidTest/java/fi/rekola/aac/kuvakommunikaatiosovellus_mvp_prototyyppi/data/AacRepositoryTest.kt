@@ -14,6 +14,13 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.CardWithImages
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.FolderWithImages
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.AacRepository
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.BackupContents
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.AppSettings
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.backup.BackupArchiveService
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.media.MediaStorageManager
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +47,7 @@ class AacRepositoryTest {
     private lateinit var repository: AacRepository
     private lateinit var settingsJob: Job
     private lateinit var settingsFile: File
+    private lateinit var settings: SettingsDataStore
 
     @Before
     fun setUp() {
@@ -51,7 +59,8 @@ class AacRepositoryTest {
             scope = CoroutineScope(settingsJob + Dispatchers.IO),
             produceFile = { settingsFile },
         )
-        repository = AacRepository(database, SettingsDataStore(preferences))
+        settings = SettingsDataStore(preferences)
+        repository = AacRepository(database, settings)
     }
 
     @After
@@ -220,6 +229,84 @@ class AacRepositoryTest {
         assertNull(database.kansioDao().getById(nested))
         assertNull(database.kuvakorttiDao().getById(6))
         assertNull(database.kuvaresurssiDao().getById(2))
+    }
+
+    @Test
+    fun archiveRoundTripReplacesRealRoomTablesSettingsAndMedia() = runBlocking {
+        repository.initialize()
+        val nested = repository.insertFolder(folder(2))
+        val deep = repository.insertFolder(folder(nested))
+        repository.updateFolder(database.kansioDao().getById(deep)!!.copy(
+            pageType = "VSD", vsdBgPath = "images/scene.jpg", audioPath = "audio/folder.m4a"))
+        repository.updateCard(database.kuvakorttiDao().getById(6)!!.copy(audioPath = "audio/card.m4a"))
+        repository.insertImage(KuvaresurssiEntity(cardId = 6, imagePath = "images/card.jpg", scale = 1.5f))
+        repository.insertHotspot(hotspot(deep).copy(targetId = nested, audioPath = "audio/hotspot.m4a"))
+        repository.softDeleteCard(7)
+        val expected = repository.exportContents()
+        assertFalse(expected.cards.any { it.id == 7L })
+        assertFalse(expected.images.any { it.cardId == 7L })
+        val savedSettings = AppSettings(portraitColumns = 4, editPinCode = "5678")
+        settings.update { savedSettings }
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val temporary = File(context.cacheDir, "backup_test_${UUID.randomUUID()}")
+        check(temporary.mkdir())
+        val storage = MediaStorageManager(File(temporary, "media"))
+        try {
+            expected.mediaPaths.forEach {
+                storage.resolve(it).apply { parentFile!!.mkdirs(); writeText("media:$it") }
+            }
+            val service = BackupArchiveService(repository, settings, storage, File(temporary, "work"))
+            val archive = ByteArrayOutputStream().also { service.exportArchive(it) }.toByteArray()
+            repository.replaceContents(BackupContents(emptyList(), emptyList(), emptyList(), emptyList())) {}
+            settings.update { AppSettings() }
+            storage.deleteFiles(expected.mediaPaths)
+            service.restoreArchive(ByteArrayInputStream(archive))
+            val restored = repository.exportContents()
+            val reverse = restored.mediaPaths.associateWith { path ->
+                expected.mediaPaths.single { storage.resolve(path).readText() == "media:$it" }
+            }
+            val normalized = restored.mapMedia(reverse)
+            assertEquals(expected.folders.sortedBy { it.id }, normalized.folders.sortedBy { it.id })
+            assertEquals(expected.cards, normalized.cards)
+            assertEquals(expected.images, normalized.images)
+            assertEquals(expected.hotspots, normalized.hotspots)
+            assertEquals(savedSettings, settings.settings.first())
+        } finally {
+            check(temporary.deleteRecursively())
+        }
+    }
+
+    @Test
+    fun replacementOrdersParentsBeforeChildrenAndRollsBackOnFailure() = runBlocking {
+        repository.initialize()
+        val child = repository.insertFolder(folder(2))
+        repository.insertFolder(folder(child))
+        val original = repository.exportContents()
+        val reversed = original.copy(folders = original.folders.reversed())
+        repository.replaceContents(reversed) {}
+        assertEquals(original, repository.exportContents())
+        try {
+            repository.replaceContents(original.copy(cards = emptyList(),
+                images = original.images.filter { it.cardId == null })) {
+                throw IOException("Asetusten tallentaminen epäonnistui.")
+            }
+            fail("Virheellisen erän muutokset tallennettiin.")
+        } catch (_: IOException) {
+            assertEquals(original, repository.exportContents())
+        }
+    }
+
+    @Test
+    fun replacingVeryDeepTreeDoesNotExceedSqliteCascadeDepth() = runBlocking {
+        repository.initialize()
+        val original = repository.exportContents()
+        val deepTree = BackupContents((1L..1500L).map {
+            KansioEntity(it, if (it == 1L) null else it - 1, "Kansio $it", bgColor = -1, textColor = -2)
+        }.reversed(), emptyList(), emptyList(), emptyList())
+        repository.replaceContents(deepTree) {}
+        assertEquals(1500, repository.exportContents().folders.size)
+        repository.replaceContents(original) {}
+        assertEquals(original, repository.exportContents())
     }
 
     private fun folder(parent: Long, order: Int = 0) = KansioEntity(

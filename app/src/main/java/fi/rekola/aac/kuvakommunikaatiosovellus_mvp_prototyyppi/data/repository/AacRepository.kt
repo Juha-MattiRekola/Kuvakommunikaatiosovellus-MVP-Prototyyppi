@@ -31,7 +31,7 @@ class AacRepository(
     private val database: AppDatabase,
     private val settingsDataStore: SettingsDataStore,
     private val seeder: DatabaseSeeder = DatabaseSeeder(database),
-) : EditRepository {
+) : EditRepository, BackupRepository {
     private val folders = database.kansioDao()
     private val cards = database.kuvakorttiDao()
     private val images = database.kuvaresurssiDao()
@@ -42,6 +42,31 @@ class AacRepository(
     override suspend fun initialize() = seeder.ensureSeeded()
 
     suspend fun updateSettings(transform: (AppSettings) -> AppSettings) = settingsDataStore.update(transform)
+
+    override suspend fun exportContents(): BackupContents = transaction {
+        val activeFolders = folders.exportActive()
+        val ids = activeFolders.map { it.id }.toSet()
+        BackupContents(activeFolders, cards.exportActive(), images.exportActive(),
+            hotspots.exportActive().map { it.copy(targetId = it.targetId?.takeIf(ids::contains)) })
+    }
+
+    override suspend fun replaceContents(contents: BackupContents, beforeCommit: suspend () -> Unit) {
+        val orderedFolders = contents.parentFirstFolders()
+        transaction {
+            hotspots.deleteAll()
+            images.deleteAll()
+            cards.deleteAll()
+            // Katkaise vanhan puun linkit saman transaktion sisällä, jotta SQLite ei
+            // joudu tekemään syvän puun kaskadipoistoa rekursiivisilla laukaisimilla.
+            folders.detachParents()
+            folders.deleteAll()
+            orderedFolders.forEach { folders.insert(it) }
+            contents.cards.forEach { cards.insert(it) }
+            contents.images.forEach { images.insert(it) }
+            contents.hotspots.forEach { hotspots.insert(it) }
+            beforeCommit()
+        }
+    }
 
     override fun observeChildren(parentId: Long?): Flow<List<FolderWithImages>> = seededFlow {
         folders.observeChildren(parentId).map { rows -> rows.map { it.copy(images = it.sortedImages) } }

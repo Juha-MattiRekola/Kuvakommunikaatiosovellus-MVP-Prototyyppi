@@ -14,6 +14,8 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.audio.Hap
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.audio.VoiceRecorderService
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.TouchInputGuard
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.media.MediaStorageManager
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.backup.BackupArchiveService
+import java.io.File
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -21,6 +23,8 @@ class AppContainer(context: Context) {
     private val settingsDataStore = SettingsDataStore(appContext.aacSettingsDataStore)
     val repository = AacRepository(database, settingsDataStore)
     val mediaStorageManager = MediaStorageManager(appContext)
+    val backupArchiveService = BackupArchiveService(repository, settingsDataStore,
+        mediaStorageManager, File(appContext.cacheDir, "backup"))
     private val audioDelegate = lazy { AudioFeedbackService(appContext, mediaStorageManager, repository.settings) }
     val audioFeedbackService: AudioFeedback by audioDelegate
     private val recorderDelegate = lazy { VoiceRecorderService(appContext, mediaStorageManager) }
