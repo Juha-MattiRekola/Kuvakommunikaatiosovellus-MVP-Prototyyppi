@@ -97,6 +97,26 @@ private fun symbol(id: String): ImageVector = when (id) {
     "wc" -> Icons.Default.Wc
     "menu_book" -> Icons.AutoMirrored.Filled.MenuBook
     "people" -> Icons.Default.People
+    "pets" -> Icons.Default.Pets
+    "local_florist" -> Icons.Default.LocalFlorist
+    "sunny" -> Icons.Default.WbSunny
+    "cloud" -> Icons.Default.Cloud
+    "umbrella" -> Icons.Default.Umbrella
+    "music_note" -> Icons.Default.MusicNote
+    "sports_soccer" -> Icons.Default.SportsSoccer
+    "brush" -> Icons.Default.Brush
+    "phone" -> Icons.Default.Phone
+    "favorite" -> Icons.Default.Favorite
+    "local_hospital" -> Icons.Default.LocalHospital
+    "shower" -> Icons.Default.Shower
+    "bed" -> Icons.Default.Bed
+    "directions_car" -> Icons.Default.DirectionsCar
+    "directions_bus" -> Icons.Default.DirectionsBus
+    "cake" -> Icons.Default.Cake
+    "icecream" -> Icons.Default.Icecream
+    "egg" -> Icons.Default.Egg
+    "chair" -> Icons.Default.Chair
+    "handshake" -> Icons.Default.Handshake
     else -> Icons.Default.Image
 }
 

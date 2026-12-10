@@ -1,0 +1,395 @@
+package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.edit
+
+import androidx.lifecycle.ViewModelStore
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.*
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.*
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.*
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.*
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.TouchInputGuard
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.test.*
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import kotlin.math.max
+import kotlin.math.min
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class EditViewModelTest {
+    private val dispatcher = StandardTestDispatcher()
+    private val store = ViewModelStore()
+    private val repository = FakeEditRepository()
+    private val deletedFiles = mutableSetOf<String>()
+    private var cleanupFails = false
+    private lateinit var vm: EditViewModel
+
+    @Before fun setUp() {
+        Dispatchers.setMain(dispatcher)
+        vm = EditViewModel(repository, repository::purge, { paths ->
+            if (cleanupFails) throw IOException("Tiedoston poistaminen epäonnistui.")
+            deletedFiles += paths
+        }, TouchInputGuard { 0L })
+        store.put("edit", vm)
+    }
+    @After fun tearDown() { store.clear(); Dispatchers.resetMain() }
+    private fun start() { vm.startSession(2); }
+
+    @Test fun `PIN and math protection reject invalid input`() {
+        val math = MathChallenge(6, 7)
+        val pin = AppSettings(editProtectionType = EditProtectionType.PIN, editPinCode = "0427")
+        assertTrue(EditProtection.accepts(pin, "0427", math))
+        listOf("", "427", "1234", "0427 ").forEach { assertFalse(EditProtection.accepts(pin, it, math)) }
+        val settings = AppSettings(editProtectionType = EditProtectionType.MATH)
+        assertTrue(EditProtection.accepts(settings, "42", math))
+        listOf("", "41", "abc", "6", "999999999999").forEach {
+            assertFalse(EditProtection.accepts(settings, it, math))
+        }
+        listOf(EditProtectionType.NONE, EditProtectionType.SWIPE).forEach {
+            assertTrue(EditProtection.accepts(AppSettings(editProtectionType = it), "", math))
+        }
+        repeat(100) {
+            val task = MathChallenge.random()
+            assertTrue(task.first in 2..9 && task.second in 2..9)
+            assertTrue(task.accepts((task.first * task.second).toString()))
+        }
+    }
+
+    @Test fun `session follows repository and context back navigation`() = runTest(dispatcher) {
+        runCurrent()
+        assertFalse(vm.uiState.value.sessionUnlocked)
+        start(); runCurrent()
+        assertTrue(vm.uiState.value.sessionUnlocked)
+        assertEquals(2L, vm.uiState.value.currentFolderId)
+        assertEquals(2, vm.uiState.value.cards.size)
+        vm.openFolder(3); runCurrent()
+        assertEquals("Alikansio", vm.uiState.value.currentFolder?.folder?.title)
+        vm.goBack(); runCurrent()
+        assertEquals(2L, vm.uiState.value.currentFolderId)
+        vm.goBack(); runCurrent()
+        assertEquals(1L, vm.uiState.value.currentFolderId)
+        assertEquals(1, vm.uiState.value.cards.size) // Myös ydinsanat ovat muokattavissa.
+    }
+
+    @Test fun `creation stays a draft until automatic save`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.newContent(false)
+        vm.updateDraft { it.copy(card = it.card?.copy(label = "Uusi kortti", speechText = "Haluan vettä",
+            isCoreWord = true, audioVolume = .7f, speechRate = 1.2f, speechPitch = .8f)) }
+        vm.addImages(listOf("icon:water_drop", "images/new.jpg"))
+        vm.addRecording("audio/new.m4a", 2000)
+        assertEquals(3, repository.cards.value.size)
+        vm.saveEditor(); runCurrent()
+        val saved = repository.cards.value.last()
+        assertEquals("Uusi kortti", saved.card.label)
+        assertEquals("Haluan vettä", saved.card.speechText)
+        assertTrue(saved.card.isCoreWord)
+        assertEquals(.7f, saved.card.audioVolume)
+        assertEquals(2000, saved.card.audioEndMs)
+        assertEquals(2, saved.images.size)
+        assertTrue(saved.images.all { it.cardId == saved.card.id && it.folderId == null })
+        assertTrue(vm.uiState.value.drafts.isEmpty())
+        var exited = false
+        vm.exit { exited = true }; runCurrent()
+        assertTrue(exited)
+        assertFalse(deletedFiles.contains("images/new.jpg"))
+        assertFalse(deletedFiles.contains("audio/new.m4a"))
+    }
+
+    @Test fun `folder creation and editing preserve folder fields`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.newContent(true)
+        vm.updateDraft { it.withLabel("Vapaa-aika") }
+        vm.addImages(listOf("icon:toys"))
+        vm.saveEditor(); runCurrent()
+        val folder = repository.folders.value.last()
+        assertEquals(2L, folder.folder.parentId)
+        assertEquals("Vapaa-aika", folder.folder.title)
+        assertEquals(folder.folder.id, folder.images.single().folderId)
+        vm.editFolder(folder.folder.id); runCurrent()
+        vm.updateDraft { it.withLabel("Leikki").withAudio("audio/folder.m4a", 100, 900) }
+        vm.saveEditor(); runCurrent()
+        val edited = repository.folders.value.last()
+        assertEquals("Leikki", edited.folder.title)
+        assertEquals(100, edited.folder.audioStartMs)
+        assertEquals("GRID", edited.folder.pageType)
+    }
+
+    @Test fun `cancel discards new content and only deletes newly imported media`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.newContent(false)
+        vm.updateDraft { it.withLabel("Peruutettu") }
+        vm.addImages(listOf("images/discard.jpg"))
+        vm.addRecording("audio/discard.m4a", 1000)
+        vm.cancelEditor(); runCurrent()
+        assertEquals(3, repository.cards.value.size)
+        assertEquals(setOf("images/discard.jpg", "audio/discard.m4a"), deletedFiles)
+        vm.editCards(listOf(10)); runCurrent()
+        vm.updateDraft { it.withLabel("Ei tallenneta").withAudio(null) }
+        vm.addRecording("audio/replacement.m4a", 2000)
+        vm.cancelEditor(); runCurrent()
+        assertEquals("Vesi", repository.cards.value.first().card.label)
+        assertEquals("audio/original.m4a", repository.cards.value.first().card.audioPath)
+        assertFalse(deletedFiles.contains("audio/original.m4a"))
+        assertTrue(deletedFiles.contains("audio/replacement.m4a"))
+    }
+
+    @Test fun `bulk navigation retains every draft including transforms and trim`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.editCards(listOf(10, 11)); runCurrent()
+        vm.updateDraft { it.withLabel("Vettä").withAudio(it.audioPath, 150, 800).copy(
+            images = it.images.map { image -> image.copy(scale = 2f, offsetX = .2f, offsetY = -.3f) }) }
+        vm.moveDraft(1)
+        vm.updateDraft { it.withLabel("Leipää") }
+        vm.moveDraft(-1)
+        assertEquals("Vettä", vm.uiState.value.draft?.label)
+        assertEquals(150, vm.uiState.value.draft?.audioStartMs)
+        assertEquals(.2f, vm.uiState.value.draft?.images?.single()?.offsetX)
+        vm.moveDraft(100)
+        assertEquals("Leipää", vm.uiState.value.draft?.label)
+        vm.saveEditor(); runCurrent()
+        assertEquals(listOf("Vettä", "Leipää"), repository.cards.value.take(2).map { it.card.label })
+        assertEquals(2f, repository.cards.value.first().images.single().scale)
+        assertEquals(800, repository.cards.value.first().card.audioEndMs)
+        assertEquals(1, repository.saveCalls)
+    }
+
+    @Test fun `multiple gallery images can create separate cards or layer images`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.newContent(false)
+        vm.addImages(listOf("images/a.jpg", "images/b.jpg"), separateCards = true)
+        assertEquals(2, vm.uiState.value.drafts.size)
+        assertEquals(listOf("images/a.jpg", "images/b.jpg"), vm.uiState.value.drafts.map { it.images.single().imagePath })
+        vm.saveEditor(); runCurrent()
+        assertEquals(5, repository.cards.value.size)
+        vm.newContent(false)
+        vm.updateDraft { it.withLabel("Kaksi kuvaa") }
+        vm.addImages(listOf("images/c.jpg", "images/d.jpg"))
+        assertEquals(1, vm.uiState.value.drafts.size)
+        vm.saveEditor(); runCurrent()
+        assertEquals(2, repository.cards.value.last().images.size)
+    }
+
+    @Test fun `pending gallery choice survives draft navigation and cancellation clears it`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.newContent(false)
+        vm.offerImages(listOf("images/pending-a.jpg", "images/pending-b.jpg"))
+        assertEquals(2, vm.uiState.value.pendingImages.size)
+        vm.saveEditor(); runCurrent()
+        assertNotNull(vm.uiState.value.draft)
+        assertTrue(vm.uiState.value.errorMessage!!.contains("liitetään"))
+        vm.cancelEditor(); runCurrent()
+        assertTrue(vm.uiState.value.pendingImages.isEmpty())
+        assertTrue(deletedFiles.containsAll(listOf("images/pending-a.jpg", "images/pending-b.jpg")))
+        vm.newContent(false)
+        vm.offerImages(listOf("images/chosen-a.jpg", "images/chosen-b.jpg"))
+        vm.attachPendingImages(separate = true)
+        assertTrue(vm.uiState.value.pendingImages.isEmpty())
+        assertEquals(2, vm.uiState.value.drafts.size)
+        vm.moveDraft(1)
+        assertEquals("images/chosen-b.jpg", vm.uiState.value.draft!!.images.single().imagePath)
+        vm.saveEditor(); runCurrent()
+        assertNull(vm.uiState.value.draft)
+    }
+
+    @Test fun `soft deletion and multi step undo restore batches in reverse order`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.selectCard(10); vm.selectCard(11); vm.deleteSelected(); runCurrent()
+        assertEquals(1, vm.uiState.value.undoCount)
+        assertTrue(repository.cards.value.take(2).all { it.card.isDeleted })
+        assertTrue(deletedFiles.isEmpty())
+        vm.selectFolder(3); vm.deleteSelected(); runCurrent()
+        assertEquals(2, vm.uiState.value.undoCount)
+        vm.undoDeletion(); runCurrent()
+        assertFalse(repository.folders.value.first { it.folder.id == 3L }.folder.isDeleted)
+        assertTrue(repository.cards.value.first().card.isDeleted)
+        vm.undoDeletion(); runCurrent()
+        assertTrue(repository.cards.value.none { it.card.isDeleted })
+        assertEquals(0, vm.uiState.value.undoCount)
+    }
+
+    @Test fun `permanent cleanup only happens when exiting edit mode`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.selectCard(10); vm.deleteSelected(); runCurrent()
+        assertEquals(0, repository.purges)
+        var exited = false
+        vm.exit { exited = true }; runCurrent()
+        assertTrue(exited)
+        assertEquals(1, repository.purges)
+        assertTrue(repository.cards.value.none { it.card.id == 10L })
+        assertEquals(0, vm.uiState.value.undoCount)
+        assertFalse(vm.uiState.value.sessionUnlocked)
+    }
+
+    @Test fun `save failure preserves all drafts and cancel cleanup is retryable`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.newContent(false)
+        vm.saveEditor(); runCurrent()
+        assertNotNull(vm.uiState.value.draft)
+        assertTrue(vm.uiState.value.errorMessage!!.contains("nimi"))
+        vm.updateDraft { it.withLabel("Valmis") }
+        repository.saveFails = true
+        vm.saveEditor(); runCurrent()
+        assertEquals("Valmis", vm.uiState.value.draft?.label)
+        assertEquals(3, repository.cards.value.size)
+        vm.addRecording("audio/retry.m4a", 500)
+        cleanupFails = true
+        vm.cancelEditor(); runCurrent()
+        assertNotNull(vm.uiState.value.draft)
+        cleanupFails = false
+        vm.cancelEditor(); runCurrent()
+        assertNull(vm.uiState.value.draft)
+        assertTrue(deletedFiles.contains("audio/retry.m4a"))
+    }
+
+    @Test fun `failed undo retains snapshot and exit failure does not unlock usage`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.selectCard(10); vm.deleteSelected(); runCurrent()
+        repository.restoreFails = true
+        vm.undoDeletion(); runCurrent()
+        assertEquals(1, vm.uiState.value.undoCount)
+        repository.restoreFails = false
+        vm.undoDeletion(); runCurrent()
+        assertEquals(0, vm.uiState.value.undoCount)
+        repository.purgeFails = true
+        var exited = false
+        vm.exit { exited = true }; runCurrent()
+        assertFalse(exited)
+        assertTrue(vm.uiState.value.sessionUnlocked)
+        assertNotNull(vm.uiState.value.errorMessage)
+        repository.purgeFails = false
+        vm.exit { exited = true }; runCurrent()
+        assertTrue(exited)
+    }
+
+    @Test fun `editing ignores hold debounce and overlapping activation delays`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(minPressDurationMs = 5000, doubleTapBlockMs = 5000)
+        runCurrent()
+        var calls = 0
+        repeat(5) { vm.activate { calls++ } }
+        assertEquals(5, calls)
+        assertFalse(vm.uiState.value.busy)
+    }
+
+    @Test fun `background change computes readable saved text color`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.newContent(false)
+        vm.updateDraft { it.withLabel("Kontrasti") }
+        vm.setBackground(0xFF777777.toInt())
+        vm.saveEditor(); runCurrent()
+        val card = repository.cards.value.last().card
+        val a = Color(card.bgColor).luminance()
+        val b = Color(card.textColor).luminance()
+        assertTrue((max(a, b) + .05f) / (min(a, b) + .05f) >= 3f)
+    }
+
+    @Test fun `save preparation stops recording before collecting drafts`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.newContent(false); vm.updateDraft { it.withLabel("Ääni") }
+        vm.saveEditor { vm.addRecording("audio/stopped.m4a", 3456) }; runCurrent()
+        assertEquals("audio/stopped.m4a", repository.cards.value.last().card.audioPath)
+        assertEquals(3456, repository.cards.value.last().card.audioEndMs)
+    }
+
+    @Test fun `unused rerecordings and removed imported images are cleaned on exit`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.editCards(listOf(10)); runCurrent()
+        vm.addRecording("audio/first.m4a", 1000)
+        vm.addRecording("audio/second.m4a", 2000)
+        vm.addImages(listOf("images/unused.jpg"))
+        vm.updateDraft { it.copy(images = it.images.filterNot { image -> image.imagePath == "images/unused.jpg" }) }
+        vm.saveEditor(); runCurrent()
+        vm.exit {}; runCurrent()
+        assertTrue(deletedFiles.containsAll(listOf("audio/first.m4a", "audio/original.m4a", "images/unused.jpg")))
+        assertFalse(deletedFiles.contains("audio/second.m4a"))
+    }
+}
+
+private class FakeEditRepository : EditRepository {
+    override val settings = MutableStateFlow(AppSettings())
+    val folders = MutableStateFlow(listOf(
+        FolderWithImages(KansioEntity(id = 1, title = "Koti", bgColor = -1, textColor = 0xFF000000.toInt()), emptyList()),
+        FolderWithImages(KansioEntity(id = 2, parentId = 1, title = "Ruoka", bgColor = -1, textColor = 0xFF000000.toInt()), emptyList()),
+        FolderWithImages(KansioEntity(id = 3, parentId = 2, title = "Alikansio", bgColor = -1, textColor = 0xFF000000.toInt()), emptyList()),
+    ))
+    val cards = MutableStateFlow(listOf(
+        CardWithImages(KuvakorttiEntity(id = 10, folderId = 2, label = "Vesi",
+            audioPath = "audio/original.m4a", bgColor = -1, borderColor = 0xFF000000.toInt(), textColor = 0xFF000000.toInt()),
+            listOf(KuvaresurssiEntity(id = 1, cardId = 10, imagePath = "icon:water_drop"))),
+        CardWithImages(KuvakorttiEntity(id = 11, folderId = 2, label = "Leipä",
+            bgColor = -1, borderColor = 0xFF000000.toInt(), textColor = 0xFF000000.toInt()), emptyList()),
+        CardWithImages(KuvakorttiEntity(id = 12, folderId = 1, label = "Kyllä", isCoreWord = true,
+            bgColor = -1, borderColor = 0xFF000000.toInt(), textColor = 0xFF000000.toInt()), emptyList()),
+    ))
+    var saveCalls = 0
+    var purges = 0
+    var saveFails = false
+    var restoreFails = false
+    var purgeFails = false
+    private var nextId = 20L
+    override suspend fun initialize() = Unit
+    override fun observeChildren(parentId: Long?) = folders.map { rows ->
+        rows.filter { !it.folder.isDeleted && it.folder.parentId == parentId }
+    }
+    override fun observeActiveFolders() = folders.map { rows -> rows.filterNot { it.folder.isDeleted } }
+    override fun observeFolder(id: Long) = folders.map { rows -> rows.firstOrNull { it.folder.id == id && !it.folder.isDeleted } }
+    override fun observeFolderCards(folderId: Long) = cards.map { rows ->
+        rows.filter { it.card.folderId == folderId && !it.card.isDeleted && !it.card.isCoreWord }
+    }
+    override fun observeCoreWords() = cards.map { rows -> rows.filter { it.card.isCoreWord && !it.card.isDeleted } }
+    override fun observeCard(id: Long) = cards.map { rows -> rows.firstOrNull { it.card.id == id && !it.card.isDeleted } }
+    override suspend fun saveContents(cards: List<CardWithImages>, folders: List<FolderWithImages>): Set<String> {
+        if (saveFails) throw IOException("Tallennus ei onnistunut.")
+        val before = references()
+        cards.forEach { row ->
+            val id = row.card.id.takeUnless { it == 0L } ?: nextId++
+            val saved = row.copy(card = row.card.copy(id = id), images = row.images.map {
+                it.copy(cardId = id, folderId = null)
+            })
+            this.cards.update { existing -> if (row.card.id == 0L) existing + saved
+                else existing.map { if (it.card.id == id) saved else it } }
+        }
+        folders.forEach { row ->
+            val id = row.folder.id.takeUnless { it == 0L } ?: nextId++
+            val saved = row.copy(folder = row.folder.copy(id = id), images = row.images.map {
+                it.copy(folderId = id, cardId = null)
+            })
+            this.folders.update { existing -> if (row.folder.id == 0L) existing + saved
+                else existing.map { if (it.folder.id == id) saved else it } }
+        }
+        saveCalls++
+        return before - references()
+    }
+    override suspend fun softDeleteSelection(folderIds: Set<Long>, cardIds: Set<Long>): DeletionSnapshot {
+        val descendants = folderIds.toMutableSet()
+        do {
+            val previous = descendants.size
+            descendants += folders.value.filter { it.folder.parentId in descendants }.map { it.folder.id }
+        } while (previous != descendants.size)
+        val f = folders.value.filter { !it.folder.isDeleted && it.folder.id in descendants }.map { it.folder.id }
+        val c = cards.value.filter { !it.card.isDeleted && (it.card.id in cardIds || it.card.folderId in descendants) }.map { it.card.id }
+        folders.update { rows -> rows.map { if (it.folder.id in f) it.copy(folder = it.folder.copy(isDeleted = true)) else it } }
+        cards.update { rows -> rows.map { if (it.card.id in c) it.copy(card = it.card.copy(isDeleted = true)) else it } }
+        return DeletionSnapshot(folderIds = f, cardIds = c)
+    }
+    override suspend fun restore(snapshot: DeletionSnapshot) {
+        if (restoreFails) throw IOException("Palautus ei onnistunut.")
+        folders.update { rows -> rows.map { if (it.folder.id in snapshot.folderIds) it.copy(folder = it.folder.copy(isDeleted = false)) else it } }
+        cards.update { rows -> rows.map { if (it.card.id in snapshot.cardIds) it.copy(card = it.card.copy(isDeleted = false)) else it } }
+    }
+    suspend fun purge() {
+        if (purgeFails) throw IOException("Siivous ei onnistunut.")
+        cards.update { rows -> rows.filterNot { it.card.isDeleted } }
+        folders.update { rows -> rows.filterNot { it.folder.isDeleted } }
+        purges++
+    }
+    private fun references(): Set<String> = (cards.value.flatMap { row -> row.images.map { it.imagePath } +
+        listOfNotNull(row.card.audioPath) } + folders.value.flatMap { row -> row.images.map { it.imagePath } +
+        listOfNotNull(row.folder.audioPath) }).filterNot { it.startsWith("icon:") }.toSet()
+    override suspend fun unreferencedPaths(candidates: Set<String>) = candidates - references()
+}

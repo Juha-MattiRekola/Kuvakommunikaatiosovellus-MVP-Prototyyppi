@@ -31,7 +31,7 @@ class AacRepository(
     private val database: AppDatabase,
     private val settingsDataStore: SettingsDataStore,
     private val seeder: DatabaseSeeder = DatabaseSeeder(database),
-) : UsageRepository {
+) : EditRepository {
     private val folders = database.kansioDao()
     private val cards = database.kuvakorttiDao()
     private val images = database.kuvaresurssiDao()
@@ -64,7 +64,7 @@ class AacRepository(
         cards.observeCoreWords().map { rows -> rows.map { it.copy(images = it.sortedImages) } }
     }
 
-    fun observeCard(id: Long): Flow<CardWithImages?> = seededFlow {
+    override fun observeCard(id: Long): Flow<CardWithImages?> = seededFlow {
         cards.observeById(id).map { it?.copy(images = it.sortedImages) }
     }
 
@@ -158,7 +158,7 @@ class AacRepository(
         DeletionSnapshot(hotspotIds = listOf(id))
     }
 
-    suspend fun restore(snapshot: DeletionSnapshot) = transaction {
+    override suspend fun restore(snapshot: DeletionSnapshot) = transaction {
         snapshot.folderIds.forEach { id ->
             val folder = requireNotNull(folders.getById(id)) { "Palautettavaa kansiota ei löydy." }
             folder.parentId?.let { parent ->
@@ -213,6 +213,59 @@ class AacRepository(
         hotspots.purgeDeleted()
         cards.purgeDeleted()
         folders.purgeDeleted()
+    }
+
+    override suspend fun saveContents(
+        cards: List<CardWithImages>,
+        folders: List<FolderWithImages>,
+    ): Set<String> = removingMedia {
+        folders.forEach { row ->
+            require(row.folder.title.isNotBlank()) { "Kirjoita kansion nimi." }
+            val id = if (row.folder.id == 0L) insertFolder(row.folder) else {
+                updateFolder(row.folder)
+                row.folder.id
+            }
+            images.deleteFolderImages(id)
+            row.images.forEachIndexed { index, image ->
+                insertImage(image.copy(id = 0, folderId = id, cardId = null, sortOrder = index))
+            }
+        }
+        cards.forEach { row ->
+            require(row.card.label.isNotBlank()) { "Kirjoita kuvakortin nimi." }
+            val id = if (row.card.id == 0L) insertCard(row.card) else {
+                updateCard(row.card)
+                row.card.id
+            }
+            images.deleteCardImages(id)
+            row.images.forEachIndexed { index, image ->
+                insertImage(image.copy(id = 0, folderId = null, cardId = id, sortOrder = index))
+            }
+        }
+    }
+
+    override suspend fun softDeleteSelection(
+        folderIds: Set<Long>,
+        cardIds: Set<Long>,
+    ): DeletionSnapshot = transaction {
+        val removedFolders = linkedSetOf<Long>()
+        val removedCards = linkedSetOf<Long>()
+        val removedHotspots = linkedSetOf<Long>()
+        folderIds.forEach { id ->
+            if (id !in removedFolders) {
+                val snapshot = softDeleteFolder(id)
+                removedFolders += snapshot.folderIds
+                removedCards += snapshot.cardIds
+                removedHotspots += snapshot.hotspotIds
+            }
+        }
+        cardIds.filterNot { it in removedCards }.forEach { id ->
+            removedCards += softDeleteCard(id).cardIds
+        }
+        DeletionSnapshot(removedFolders.toList(), removedCards.toList(), removedHotspots.toList())
+    }
+
+    override suspend fun unreferencedPaths(candidates: Set<String>): Set<String> = transaction {
+        (candidates - images.referencedMediaPaths().toSet()).filterNot { it.startsWith("icon:") }.toSet()
     }
 
     private suspend fun requireActiveFolder(id: Long) {

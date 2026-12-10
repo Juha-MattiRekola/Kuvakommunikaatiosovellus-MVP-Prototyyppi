@@ -10,6 +10,12 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface KuvaresurssiDao {
+    @Query("DELETE FROM kuvaresurssi WHERE card_id = :id")
+    suspend fun deleteCardImages(id: Long)
+
+    @Query("DELETE FROM kuvaresurssi WHERE folder_id = :id")
+    suspend fun deleteFolderImages(id: Long)
+
     @Query("""
         SELECT i.* FROM kuvaresurssi i JOIN kansio k ON k.id = i.folder_id
         WHERE i.folder_id = :folderId AND k.is_deleted = 0 ORDER BY i.sort_order ASC, i.id ASC

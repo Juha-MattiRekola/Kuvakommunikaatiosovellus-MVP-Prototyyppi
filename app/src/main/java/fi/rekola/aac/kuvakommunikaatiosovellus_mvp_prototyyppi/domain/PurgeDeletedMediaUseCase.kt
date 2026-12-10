@@ -9,9 +9,15 @@ class PurgeDeletedMediaUseCase(
     private val repository: AacRepository,
     private val storage: MediaStorageManager,
 ) {
+    private val pendingPaths = linkedSetOf<String>()
     /** Kutsu muokkausistunnon päätyttyä, kun poistoja ei enää voi kumota. Virheet välittyvät kutsujalle. */
     suspend operator fun invoke() {
-        val paths = repository.purgeDeleted()
-        withContext(Dispatchers.IO) { storage.deleteFiles(paths) }
+        pendingPaths += repository.purgeDeleted()
+        withContext(Dispatchers.IO) {
+            pendingPaths.toList().forEach { path ->
+                storage.delete(path)
+                pendingPaths.remove(path)
+            }
+        }
     }
 }

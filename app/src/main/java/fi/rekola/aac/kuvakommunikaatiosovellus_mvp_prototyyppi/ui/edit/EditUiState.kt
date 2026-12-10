@@ -1,0 +1,50 @@
+package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.edit
+
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.AppSettings
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.StarterVocabulary
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.*
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.*
+
+data class ContentDraft(
+    val card: KuvakorttiEntity? = null,
+    val folder: KansioEntity? = null,
+    val images: List<KuvaresurssiEntity> = emptyList(),
+    val audioDurationMs: Long = 0,
+) {
+    init { require((card == null) != (folder == null)) }
+    val label: String get() = card?.label ?: checkNotNull(folder).title
+    val audioPath: String? get() = card?.audioPath ?: folder?.audioPath
+    val audioStartMs: Int get() = card?.audioStartMs ?: checkNotNull(folder).audioStartMs
+    val audioEndMs: Int get() = card?.audioEndMs ?: checkNotNull(folder).audioEndMs
+    val bgColor: Int get() = card?.bgColor ?: checkNotNull(folder).bgColor
+    val textColor: Int get() = card?.textColor ?: checkNotNull(folder).textColor
+    fun withLabel(value: String) = copy(card = card?.copy(label = value), folder = folder?.copy(title = value))
+    fun withAudio(path: String?, start: Int = 0, end: Int = 0, duration: Long = audioDurationMs) = copy(
+        card = card?.copy(audioPath = path, audioStartMs = start, audioEndMs = end),
+        folder = folder?.copy(audioPath = path, audioStartMs = start, audioEndMs = end),
+        audioDurationMs = duration,
+    )
+}
+
+data class EditUiState(
+    val sessionUnlocked: Boolean = false,
+    val currentFolderId: Long = StarterVocabulary.ROOT_ID,
+    val currentFolder: FolderWithImages? = null,
+    val folders: List<FolderWithImages> = emptyList(),
+    val cards: List<CardWithImages> = emptyList(),
+    val history: List<Long> = emptyList(),
+    val selectedFolders: Set<Long> = emptySet(),
+    val selectedCards: Set<Long> = emptySet(),
+    val selectionMode: Boolean = false,
+    val drafts: List<ContentDraft> = emptyList(),
+    val draftIndex: Int = 0,
+    val pendingImages: List<String> = emptyList(),
+    val undoCount: Int = 0,
+    val busy: Boolean = false,
+    val loading: Boolean = true,
+    val errorMessage: String? = null,
+    val settings: AppSettings = AppSettings(),
+) {
+    val draft: ContentDraft? get() = drafts.getOrNull(draftIndex)
+    val canGoBack: Boolean get() = currentFolderId != StarterVocabulary.ROOT_ID
+}

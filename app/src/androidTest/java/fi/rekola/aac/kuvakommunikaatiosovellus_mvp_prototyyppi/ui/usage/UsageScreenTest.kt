@@ -109,7 +109,7 @@ class UsageScreenTest {
         compose.onNodeWithText("Tavutus: ve-si").assertIsDisplayed()
     }
 
-    @Test fun adultChallengeProtectsBothPlaceholderRoutes() {
+    @Test fun adultChallengeProtectsEditingAndSettingsRoutes() {
         compose.onNodeWithContentDescription("Avaa aikuisen lukitus").performClick()
         val question = compose.onNodeWithText("Laske ", substring = true).fetchSemanticsNode()
             .config[SemanticsProperties.Text].joinToString("") { it.text }
@@ -119,7 +119,9 @@ class UsageScreenTest {
         compose.onNodeWithText("Muokkaustila", substring = false).assertIsDisplayed()
         compose.onNodeWithText("Asetukset", substring = false).performClick()
         compose.onNodeWithText("Sovelluksen asetusten muokkaus lisätään vaiheessa 5.").assertIsDisplayed()
-        compose.onNodeWithText("Takaisin käyttötilaan").performClick()
+        compose.onNodeWithText("Takaisin", substring = false).performClick()
+        compose.onNodeWithText("Muokkaustila", substring = false).assertIsDisplayed()
+        compose.onNodeWithText("Poistu muokkaustilasta").performClick()
         compose.onNodeWithContentDescription("Avaa aikuisen lukitus").assertIsDisplayed()
     }
 

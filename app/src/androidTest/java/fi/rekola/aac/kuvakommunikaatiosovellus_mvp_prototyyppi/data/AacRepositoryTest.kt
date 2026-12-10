@@ -10,6 +10,9 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.Databa
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KansioEntity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvaresurssiEntity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.VsdHotspotEntity
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvakorttiEntity
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.CardWithImages
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.FolderWithImages
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.AacRepository
 import java.io.File
 import java.util.UUID
@@ -56,6 +59,60 @@ class AacRepositoryTest {
         settingsJob.cancelAndJoin()
         database.close()
         if (settingsFile.exists()) check(settingsFile.delete())
+    }
+
+    @Test
+    fun editBatchSavesNewOwnersAndRollsBackEveryChangeOnInvalidCard() = runBlocking {
+        repository.initialize()
+        val original = repository.observeCard(6).first()!!
+        val invalid = original.copy(card = original.card.copy(id = 0, folderId = 999999, label = "Virhe"))
+        try {
+            repository.saveContents(listOf(original.copy(card = original.card.copy(label = "Ei saa tallentua")), invalid), emptyList())
+            fail("Virheellinen erä hyväksyttiin.")
+        } catch (_: IllegalArgumentException) {
+            assertEquals(original, repository.observeCard(6).first())
+        }
+        val newCard = KuvakorttiEntity(folderId = 2, label = "Uusi", bgColor = -1,
+            borderColor = 0xFF000000.toInt(), textColor = 0xFF000000.toInt())
+        repository.saveContents(listOf(CardWithImages(newCard,
+            listOf(KuvaresurssiEntity(cardId = 0, imagePath = "images/new.jpg")))),
+            listOf(FolderWithImages(folder(2), listOf(KuvaresurssiEntity(folderId = 0, imagePath = "icon:home")))))
+        val saved = repository.observeFolderCards(2).first().first { it.card.label == "Uusi" }
+        assertEquals(saved.card.id, saved.images.single().cardId)
+        assertNull(saved.images.single().folderId)
+        val savedFolder = repository.observeChildren(2).first().single()
+        assertEquals(savedFolder.folder.id, savedFolder.images.single().folderId)
+    }
+
+    @Test
+    fun imageReplacementPreservesSharedMediaAndReturnsOnlyUnusedPaths() = runBlocking {
+        repository.initialize()
+        val original = repository.observeCard(6).first()!!
+        repository.updateCard(original.card.copy(audioPath = "audio/old.m4a"))
+        repository.updateCard(repository.observeCard(7).first()!!.card.copy(audioPath = "audio/shared.m4a"))
+        val changed = repository.observeCard(6).first()!!.copy(
+            card = original.card.copy(audioPath = "audio/shared.m4a"),
+            images = listOf(KuvaresurssiEntity(cardId = 6, imagePath = "images/replaced.jpg", scale = 2f, offsetX = .4f)),
+        )
+        assertEquals(setOf("audio/old.m4a"), repository.saveContents(listOf(changed), emptyList()))
+        assertEquals(2f, repository.observeCard(6).first()!!.images.single().scale)
+        assertEquals(.4f, repository.observeCard(6).first()!!.images.single().offsetX)
+        assertEquals(setOf("audio/unused.m4a"), repository.unreferencedPaths(setOf("audio/shared.m4a", "audio/unused.m4a")))
+        assertTrue(repository.saveContents(listOf(changed), emptyList()).isEmpty())
+    }
+
+    @Test
+    fun overlappingSelectionDeletesSubtreeOnceAndRestoresEntireBatch() = runBlocking {
+        repository.initialize()
+        val child = repository.insertFolder(folder(2))
+        val snapshot = repository.softDeleteSelection(setOf(child, 2), setOf(6, 7))
+        assertEquals(setOf(2L, child), snapshot.folderIds.toSet())
+        assertEquals(5, snapshot.cardIds.size)
+        assertEquals(snapshot.cardIds.distinct(), snapshot.cardIds)
+        assertNull(repository.observeFolder(2).first())
+        repository.restore(snapshot)
+        assertEquals(5, repository.observeFolderCards(2).first().size)
+        assertEquals(child, repository.observeChildren(2).first().single().folder.id)
     }
 
     @Test

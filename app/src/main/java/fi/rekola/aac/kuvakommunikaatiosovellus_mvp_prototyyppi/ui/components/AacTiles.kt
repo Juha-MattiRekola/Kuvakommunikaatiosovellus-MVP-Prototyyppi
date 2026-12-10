@@ -5,6 +5,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +35,8 @@ data class AacActivation(
     val accessible: () -> Unit,
 )
 
+data class TileEditActions(val edit: () -> Unit, val select: () -> Unit, val selected: Boolean = false)
+
 fun contrastingColor(background: Color, preferred: Color): Color {
     fun ratio(a: Color, b: Color): Float =
         (max(a.luminance(), b.luminance()) + .05f) / (min(a.luminance(), b.luminance()) + .05f)
@@ -62,6 +65,8 @@ fun FolderTile(
     activation: AacActivation,
     minPressDurationMs: Long,
     modifier: Modifier = Modifier,
+    editActions: TileEditActions? = null,
+    imageModifier: Modifier = Modifier,
 ) = AacTile(
     label = folder.folder.title, description = "Kansio", images = folder.images,
     background = Color(folder.folder.bgColor).copy(alpha = 1f),
@@ -69,6 +74,8 @@ fun FolderTile(
     shape = FolderShape, activation = activation,
     minPressDurationMs = minPressDurationMs, modifier = modifier,
     showImage = true, compact = false,
+    editActions = editActions,
+    imageModifier = imageModifier,
 )
 
 @Composable
@@ -79,6 +86,8 @@ fun PictureCardTile(
     modifier: Modifier = Modifier,
     showImage: Boolean = true,
     compact: Boolean = false,
+    editActions: TileEditActions? = null,
+    imageModifier: Modifier = Modifier,
 ) = AacTile(
     label = card.card.label, description = "Kuvakortti", images = card.images,
     background = Color(card.card.bgColor).copy(alpha = 1f),
@@ -86,6 +95,8 @@ fun PictureCardTile(
     shape = RoundedCornerShape(16.dp), activation = activation,
     minPressDurationMs = minPressDurationMs, modifier = modifier,
     showImage = showImage, compact = compact,
+    editActions = editActions,
+    imageModifier = imageModifier,
 )
 
 @Composable
@@ -102,15 +113,25 @@ private fun AacTile(
     modifier: Modifier,
     showImage: Boolean,
     compact: Boolean,
+    editActions: TileEditActions?,
+    imageModifier: Modifier,
 ) {
     var pressed by remember { mutableStateOf(false) }
     val current by rememberUpdatedState(activation)
+    val currentEdit by rememberUpdatedState(editActions)
     val foreground = contrastingColor(background, text)
     Surface(
         modifier = modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .semantics(mergeDescendants = true) {
                 contentDescription = "$description: $label"
                 role = Role.Button
+                if (editActions != null) {
+                    selected = editActions.selected
+                    customActions = listOf(
+                        CustomAccessibilityAction("Muokkaa") { editActions.edit(); true },
+                        CustomAccessibilityAction("Valitse poistettavaksi") { editActions.select(); true },
+                    )
+                }
                 if (pressed && minPressDurationMs > 0) stateDescription = "Pidä painettuna"
                 onClick(label = if (description == "Kansio") "Avaa kansio" else "Valitse kuvakortti") {
                     current.accessible()
@@ -124,7 +145,15 @@ private fun AacTile(
                 } else false
             }
             .focusable()
-            .pointerInput(Unit) {
+            .pointerInput(editActions != null) {
+                if (editActions != null) {
+                    detectTapGestures(
+                        onTap = { current.accessible() },
+                        onDoubleTap = { currentEdit?.edit?.invoke() },
+                        onLongPress = { currentEdit?.select?.invoke() },
+                    )
+                    return@pointerInput
+                }
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     val callbacks = current
@@ -144,14 +173,14 @@ private fun AacTile(
             },
         shape = shape, color = background, contentColor = foreground,
         border = BorderStroke(
-            if (pressed) 4.dp else 2.dp,
-            if (pressed) foreground else contrastingColor(background, border),
+            if (pressed || editActions?.selected == true) 4.dp else 2.dp,
+            if (pressed || editActions?.selected == true) foreground else contrastingColor(background, border),
         ),
     ) {
         Column(Modifier.padding(top = if (compact) 6.dp else 14.dp, start = 6.dp, end = 6.dp, bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             if (showImage) BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                AacImage(images, Modifier.size(minOf(maxWidth, maxHeight)), foreground)
+                AacImage(images, Modifier.size(minOf(maxWidth, maxHeight)).then(imageModifier), foreground)
             }
             Text(label, style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center, maxLines = if (compact) 4 else 3,

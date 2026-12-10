@@ -17,6 +17,9 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.Ke
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.navigation.AacNavHost
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.theme.KuvakommunikaatiosovellusMVPPrototyyppiTheme
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.usage.UsageViewModel
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.edit.EditViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.LocalDateTime
 import kotlinx.coroutines.delay
@@ -39,11 +42,16 @@ class MainActivity : ComponentActivity() {
         val container = (application as AacApplication).container
         val factory = viewModelFactory {
             initializer {
+                EditViewModel(container.repository, { container.purgeDeletedMedia() },
+                    { paths -> withContext(Dispatchers.IO) { container.mediaStorageManager.deleteFiles(paths) } })
+            }
+            initializer {
                 UsageViewModel(container.repository, container.audioFeedbackService,
                     container.touchInputGuard, container.hapticFeedbackHelper::perform, container.wordFormsParser)
             }
         }
         val usageViewModel = ViewModelProvider(this, factory)[UsageViewModel::class.java]
+        val editViewModel = ViewModelProvider(this, factory)[EditViewModel::class.java]
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 try {
@@ -79,7 +87,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             KuvakommunikaatiosovellusMVPPrototyyppiTheme {
-                AacNavHost(usageViewModel, Modifier.safeDrawingPadding())
+                AacNavHost(usageViewModel, editViewModel, container, Modifier.safeDrawingPadding())
             }
         }
     }
