@@ -430,8 +430,9 @@ private val palette = listOf(
 
 @Composable
 internal fun ColorPalette(label: String, value: Int, enabled: Boolean, choose: (Int) -> Unit) {
-    Text(label, style = MaterialTheme.typography.titleMedium)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Text(label, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
+    FlowRow(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
         palette.forEach { (name, color) ->
             Button({ choose(color) }, Modifier.heightIn(min = 48.dp).semantics { selected = value == color },
                 enabled = enabled, colors = ButtonDefaults.buttonColors(containerColor = Color(color),

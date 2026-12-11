@@ -147,4 +147,15 @@ object VsdGeometry {
             }
         }
     }
+
+    /** Kiertää alueen 90° myötäpäivään samassa suhteessa kuin taustakuva kierretään. */
+    fun rotateClockwise(coords: VsdHotspotCoords): VsdHotspotCoords = when (coords) {
+        is VsdHotspotCoords.Rectangle -> {
+            val x = (1f - coords.y - coords.height).coerceIn(0f, 1f)
+            val y = coords.x.coerceIn(0f, 1f)
+            VsdHotspotCoords.Rectangle(x, y, coords.height.coerceAtMost(1f - x), coords.width.coerceAtMost(1f - y))
+        }
+        is VsdHotspotCoords.Circle -> VsdHotspotCoords.Circle((1f - coords.cy).coerceIn(0f, 1f), coords.cx, coords.radius)
+        is VsdHotspotCoords.Freeform -> VsdHotspotCoords.Freeform(coords.points.map { VsdPoint((1f - it.y).coerceIn(0f, 1f), it.x) })
+    }
 }

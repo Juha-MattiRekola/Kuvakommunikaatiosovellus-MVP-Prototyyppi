@@ -144,6 +144,20 @@ class EditViewModel(
         trackMedia(listOf(path))
         updateDraft { it.copy(folder = it.folder?.copy(vsdBgPath = path)) }
     }
+    /** Vaihtaa käännetyn taustakuvan ja kiertää alueet samalla, jotta ne osuvat samoihin kohtiin. */
+    fun rotateVsdBackground(rotatedPath: String) {
+        trackMedia(listOf(rotatedPath))
+        updateDraft { draft ->
+            draft.copy(
+                folder = draft.folder?.copy(vsdBgPath = rotatedPath),
+                hotspots = draft.hotspots.map { row ->
+                    val rotated = try { VsdGeometry.rotateClockwise(VsdGeometry.decode(row.shapeType, row.coordsJson)) }
+                        catch (_: IllegalArgumentException) { return@map row }
+                    row.copy(shapeType = rotated.shapeType, coordsJson = VsdGeometry.encode(rotated))
+                },
+            )
+        }
+    }
     fun addHotspot(coords: VsdHotspotCoords): Long {
         val id = nextHotspotId--
         updateDraft { draft ->

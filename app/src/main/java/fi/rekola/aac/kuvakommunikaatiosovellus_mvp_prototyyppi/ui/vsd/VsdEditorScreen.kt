@@ -57,10 +57,12 @@ fun VsdEditorScreen(
     var tool by remember { mutableStateOf<String?>(null) }
     var points by remember { mutableStateOf(emptyList<VsdPoint>()) }
     var selectedId by remember { mutableStateOf<Long?>(null) }
+    var adjustingId by remember { mutableStateOf<Long?>(null) }
     var recordingId by remember { mutableStateOf<Long?>(null) }
     var requestedRecording by remember { mutableStateOf(false) }
     var chooseTarget by remember { mutableStateOf(false) }
     val selected = draft.hotspots.firstOrNull { it.id == selectedId && !it.isDeleted }
+    val adjusting = draft.hotspots.firstOrNull { it.id == adjustingId && !it.isDeleted }
     val active = draft.hotspots.filterNot { it.isDeleted }.sortedWith(compareBy({ it.scanIndex }, { it.id }))
     val blocked = state.busy || recording.isRecording
 
@@ -135,6 +137,7 @@ fun VsdEditorScreen(
             symbols -> symbols = false
             chooseTarget -> chooseTarget = false
             selected != null -> closePanel()
+            adjusting != null -> { selectedId = adjusting.id; adjustingId = null }
             else -> save()
         }
     }
@@ -166,19 +169,42 @@ fun VsdEditorScreen(
                 EditButton("Valitse kansikuvake kansiolistaan", Icons.Default.Folder, !blocked, Modifier.fillMaxWidth()) {
                     cover = true; symbols = true
                 }
+                val background = folder.vsdBgPath
+                if (background != null && !background.startsWith("icon:")) {
+                    EditButton("Käännä kuvaa 90°", Icons.Default.Rotate90DegreesCw, !blocked, Modifier.fillMaxWidth()) {
+                        vm.mediaAction("Taustakuvan kääntäminen epäonnistui.") {
+                            withContext(NonCancellable) { vm.rotateVsdBackground(storage.rotateImageClockwise(background)) }
+                        }
+                    }
+                }
                 ColorPalette("Taustaväri kansiolistassa", folder.bgColor, !blocked, vm::setBackground)
                 if (folder.vsdBgPath != null) {
                     VsdScene(folder.vsdBgPath, active, Modifier.fillMaxWidth().height(sceneHeight),
                         editing = true, highlightedId = selectedId, drawTool = tool.takeUnless { blocked },
                         freePoints = points, onFreePoint = {
                             if (points.size < 4096) points = points + it else vm.showError("Alueessa on jo enimmäismäärä pisteitä.")
-                        }, onDraw = { coords -> selectedId = vm.addHotspot(coords); tool = null },
+                        }, onDraw = { coords -> adjustingId = vm.addHotspot(coords); tool = null },
+                        adjustId = adjusting?.id?.takeUnless { blocked }, onAdjust = { id, coords ->
+                            vm.updateHotspot(id) { it.copy(coordsJson = VsdGeometry.encode(coords), shapeType = coords.shapeType) }
+                        },
                         activation = { row -> AacActivation({ !blocked }, {}, {
                             selectedId = row.id; input.dismiss()
                         }, { if (!blocked) { selectedId = row.id; input.dismiss() } }) })
+                    if (adjusting != null) {
+                        Text("Hienosäädä aluetta: raahaa kahvoista kokoa tai muotoa, tai raahaa aluetta sen sisältä. " +
+                            "Voit käyttää myös alla olevia painikkeita.", style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                        HotspotPositionControls(adjusting, !blocked) { coords ->
+                            vm.updateHotspot(adjusting.id) { it.copy(coordsJson = VsdGeometry.encode(coords)) }
+                        }
+                        Button({ selectedId = adjusting.id; adjustingId = null }, Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                            enabled = !blocked) {
+                            Icon(Icons.Default.Check, null); Text("Valmis – vahvista alue")
+                        }
+                    }
                     listOf("RECTANGLE" to "Suorakulmio", "CIRCLE" to "Ympyrä", "FREEFORM" to "Vapaa alue").forEach { (shape, label) ->
                         EditButton(if (tool == shape) "Valittu: $label" else label,
-                            Icons.Default.Gesture, !blocked, Modifier.fillMaxWidth().semantics { this.selected = tool == shape }) {
+                            Icons.Default.Gesture, !blocked && adjusting == null, Modifier.fillMaxWidth().semantics { this.selected = tool == shape }) {
                             points = emptyList(); tool = shape
                         }
                     }
@@ -188,7 +214,7 @@ fun VsdEditorScreen(
                             Modifier.fillMaxWidth()) {
                             vm.mediaAction("Vapaata aluetta ei voitu luoda.") {
                                 val coords = VsdHotspotCoords.Freeform(points)
-                                selectedId = vm.addHotspot(coords); points = emptyList(); tool = null
+                                adjustingId = vm.addHotspot(coords); points = emptyList(); tool = null
                             }
                         }
                     } else if (tool != null) Text(if (tool == "CIRCLE") "Raahaa ympyrän keskeltä reunaan." else "Raahaa suorakulmion kulmasta vastakkaiseen kulmaan.")
@@ -199,7 +225,7 @@ fun VsdEditorScreen(
                                 "FREEFORM" -> VsdHotspotCoords.Freeform(listOf(VsdPoint(.3f, .3f), VsdPoint(.7f, .3f), VsdPoint(.5f, .7f)))
                                 else -> VsdHotspotCoords.Rectangle(.3f, .3f, .4f, .4f)
                             }
-                            selectedId = vm.addHotspot(coords); points = emptyList(); tool = null
+                            adjustingId = vm.addHotspot(coords); points = emptyList(); tool = null
                         }
                         EditButton("Lopeta piirtäminen", Icons.Default.Close, !blocked, Modifier.fillMaxWidth()) {
                             tool = null; points = emptyList()
@@ -210,7 +236,7 @@ fun VsdEditorScreen(
                     draft.hotspotUndo.isNotEmpty() && !blocked, Modifier.fillMaxWidth(), vm::undoHotspotDeletion)
                 active.forEachIndexed { index, row ->
                     EditButton("#${index + 1} ${row.label}", Icons.Default.Edit, !blocked, Modifier.fillMaxWidth()) {
-                        selectedId = row.id; tool = null; points = emptyList()
+                        selectedId = row.id; adjustingId = null; tool = null; points = emptyList()
                     }
                 }
                 EditButton("Lisää sivulle kuvakortteja tai alikansioita", Icons.Default.ViewModule, !blocked,
@@ -286,6 +312,11 @@ fun VsdEditorScreen(
                     !blocked && active.lastOrNull()?.id != selected.id, Modifier.fillMaxWidth()) { vm.moveHotspot(selected.id, 1) }
                 HotspotPositionControls(selected, !blocked) { coords ->
                     vm.updateHotspot(selected.id) { it.copy(coordsJson = VsdGeometry.encode(coords)) }
+                }
+                EditButton("Säädä aluetta kuvassa", Icons.Default.OpenWith, !blocked, Modifier.fillMaxWidth()) {
+                    val id = selected.id
+                    closePanel()
+                    adjustingId = id; tool = null; points = emptyList()
                 }
                 EditButton("Poista aktiivisuuskenttä", Icons.Default.Delete, !blocked, Modifier.fillMaxWidth()) {
                     vm.deleteHotspot(selected.id); selectedId = null

@@ -48,6 +48,8 @@ internal fun VsdScene(
     freePoints: List<VsdPoint> = emptyList(),
     onFreePoint: (VsdPoint) -> Unit = {},
     onDraw: (VsdHotspotCoords) -> Unit = {},
+    adjustId: Long? = null,
+    onAdjust: (Long, VsdHotspotCoords) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val storage = remember(context) { MediaStorageManager(context) }
@@ -75,6 +77,8 @@ internal fun VsdScene(
     val currentActivation by rememberUpdatedState(activation)
     val currentDraw by rememberUpdatedState(onDraw)
     val currentPoint by rememberUpdatedState(onFreePoint)
+    val currentValid by rememberUpdatedState(valid)
+    val currentAdjust by rememberUpdatedState(onAdjust)
     LaunchedEffect(pressing, minPressMs) {
         progress.snapTo(0f)
         if (pressing != null && minPressMs > 0) withContext(object : MotionDurationScale {
@@ -145,7 +149,29 @@ internal fun VsdScene(
                     }
                 }
             }
-            Canvas(Modifier.fillMaxSize().then(drawing)) {
+            val adjusting = if (adjustId != null && drawTool == null) Modifier.pointerInput(rect, adjustId) {
+                val grab = 28.dp.toPx()
+                // Avain ei sisällä alueita, jotta raahaus ei käynnisty uudelleen jokaisen päivityksen jälkeen.
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    val start = currentValid.firstOrNull { it.first.id == adjustId }?.second ?: return@awaitEachGesture
+                    val handles = adjustHandles(start, rect)
+                    val handle = handles.withIndex().minByOrNull { (it.value - down.position).getDistance() }
+                        ?.takeIf { (it.value - down.position).getDistance() <= grab }?.index
+                    val inside = at(down.position)?.let { VsdGeometry.contains(start, it, rect.width, rect.height) } == true
+                    if (handle == null && !inside) return@awaitEachGesture
+                    down.consume()
+                    while (true) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) { change.consume(); break }
+                        val delta = change.position - down.position
+                        adjustedCoords(start, handle, delta.x / rect.width, delta.y / rect.height, rect)
+                            ?.let { currentAdjust(adjustId, it) }
+                        change.consume()
+                    }
+                }
+            } else drawing
+            Canvas(Modifier.fillMaxSize().then(adjusting)) {
                 fun outline(coords: VsdHotspotCoords, selected: Boolean) {
                     val bounds = VsdGeometry.bounds(coords, rect)
                     val shape = Path().apply {
@@ -172,7 +198,14 @@ internal fun VsdScene(
                 }
                 valid.forEach { (row, coords) ->
                     if (editing || row.showOutline || row.id == highlightedId || row.id == pressing)
-                        outline(coords, row.id == highlightedId || row.id == pressing)
+                        outline(coords, row.id == highlightedId || row.id == pressing || row.id == adjustId)
+                }
+                valid.firstOrNull { it.first.id == adjustId }?.let { (_, coords) ->
+                    adjustHandles(coords, rect).forEach {
+                        drawCircle(Color.Black, 13.dp.toPx(), it)
+                        drawCircle(Color.White, 10.dp.toPx(), it)
+                        drawCircle(Color(0xFF0D2B52), 4.dp.toPx(), it)
+                    }
                 }
                 dragStart?.let { a -> dragEnd?.let { b -> dragCoords(drawTool, a, b, rect)?.let { outline(it, true) } } }
                 if (freePoints.isNotEmpty()) {
@@ -240,3 +273,70 @@ private fun dragCoords(tool: String?, a: VsdPoint, b: VsdPoint, rect: VsdImageRe
     }
     return null
 }
+
+private const val MIN_ADJUST_SIZE = .02f
+
+private fun clampRange(value: Float, low: Float, high: Float): Float =
+    if (low > high) (low + high) / 2 else value.coerceIn(low, high)
+
+/** Säätökahvojen paikat näkymän pikseleinä. Suorakulmiolla järjestys kiertää vasemmasta yläkulmasta myötäpäivään. */
+internal fun adjustHandles(coords: VsdHotspotCoords, rect: VsdImageRect): List<Offset> {
+    val b = VsdGeometry.bounds(coords, rect)
+    return when (coords) {
+        is VsdHotspotCoords.Rectangle -> {
+            val l = b.x; val t = b.y; val r = b.x + b.width; val btm = b.y + b.height
+            val mx = l + b.width / 2; val my = t + b.height / 2
+            listOf(Offset(l, t), Offset(mx, t), Offset(r, t), Offset(r, my),
+                Offset(r, btm), Offset(mx, btm), Offset(l, btm), Offset(l, my))
+        }
+        is VsdHotspotCoords.Circle -> {
+            val cx = b.x + b.width / 2; val cy = b.y + b.height / 2; val radius = b.width / 2
+            listOf(Offset(cx + radius, cy), Offset(cx, cy + radius), Offset(cx - radius, cy), Offset(cx, cy - radius))
+        }
+        is VsdHotspotCoords.Freeform -> coords.points.map { Offset(rect.x + it.x * rect.width, rect.y + it.y * rect.height) }
+    }
+}
+
+/** Laskee säädetyn alueen alkuperäisestä alueesta ja kokonaissiirrosta. Kahva null siirtää koko aluetta. */
+internal fun adjustedCoords(
+    start: VsdHotspotCoords, handle: Int?, dx: Float, dy: Float, rect: VsdImageRect,
+): VsdHotspotCoords? = try {
+    when (start) {
+        is VsdHotspotCoords.Rectangle -> {
+            var l = start.x; var t = start.y
+            var r = start.x + start.width; var b = start.y + start.height
+            if (handle == null) {
+                l = clampRange(l + dx, 0f, 1f - start.width); t = clampRange(t + dy, 0f, 1f - start.height)
+                r = l + start.width; b = t + start.height
+            } else {
+                if (handle in setOf(0, 6, 7)) l = clampRange(l + dx, 0f, r - MIN_ADJUST_SIZE)
+                if (handle in setOf(2, 3, 4)) r = clampRange(r + dx, l + MIN_ADJUST_SIZE, 1f)
+                if (handle in setOf(0, 1, 2)) t = clampRange(t + dy, 0f, b - MIN_ADJUST_SIZE)
+                if (handle in setOf(4, 5, 6)) b = clampRange(b + dy, t + MIN_ADJUST_SIZE, 1f)
+            }
+            VsdHotspotCoords.Rectangle(l, t, (r - l).coerceAtMost(1f - l), (b - t).coerceAtMost(1f - t))
+        }
+        is VsdHotspotCoords.Circle -> {
+            val side = min(rect.width, rect.height)
+            if (handle == null) {
+                val rx = start.radius * side / rect.width; val ry = start.radius * side / rect.height
+                VsdHotspotCoords.Circle(clampRange(start.cx + dx, rx, 1f - rx), clampRange(start.cy + dy, ry, 1f - ry), start.radius)
+            } else {
+                val px = start.cx * rect.width; val py = start.cy * rect.height
+                val handleOffset = when (handle) { 0 -> Offset(1f, 0f); 1 -> Offset(0f, 1f); 2 -> Offset(-1f, 0f); else -> Offset(0f, -1f) }
+                val hx = px + handleOffset.x * start.radius * side + dx * rect.width
+                val hy = py + handleOffset.y * start.radius * side + dy * rect.height
+                val limit = minOf(px, rect.width - px, py, rect.height - py)
+                val radius = (min(hypot(hx - px, hy - py), limit) / side).coerceIn(.01f, .5f)
+                VsdHotspotCoords.Circle(start.cx, start.cy, radius)
+            }
+        }
+        is VsdHotspotCoords.Freeform -> if (handle == null) {
+            val x = clampRange(dx, -start.points.minOf { it.x }, 1 - start.points.maxOf { it.x })
+            val y = clampRange(dy, -start.points.minOf { it.y }, 1 - start.points.maxOf { it.y })
+            VsdHotspotCoords.Freeform(start.points.map { VsdPoint((it.x + x).coerceIn(0f, 1f), (it.y + y).coerceIn(0f, 1f)) })
+        } else VsdHotspotCoords.Freeform(start.points.mapIndexed { index, point ->
+            if (index == handle) VsdPoint((point.x + dx).coerceIn(0f, 1f), (point.y + dy).coerceIn(0f, 1f)) else point
+        })
+    }
+} catch (_: IllegalArgumentException) { null }

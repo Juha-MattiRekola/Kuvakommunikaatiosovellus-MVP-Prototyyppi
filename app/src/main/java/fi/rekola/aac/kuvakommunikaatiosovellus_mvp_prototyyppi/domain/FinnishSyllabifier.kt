@@ -25,6 +25,24 @@ object FinnishSyllabifier {
 
     fun display(words: List<List<String>>): String = words.joinToString(" ") { it.joinToString("-") }
 
+    /**
+     * Puhesynteesille välitettävä tavu: pienet kirjaimet ilman viivoja ja pisteitä. Lyhenteenä
+     * tulkittaviin tavuihin (esim. "ko" → "kyseessä oleva", "to" → "torstai") lisätään pehmeä
+     * tavutusmerkki, jotta moottori ääntää tavun eikä laajenna sitä lyhenteeksi.
+     */
+    fun speechText(syllable: String): String {
+        val clean = syllable.filter { it.isLetter() }.lowercase()
+        return if (clean in abbreviationLike) "$clean$SOFT_HYPHEN" else clean
+    }
+
+    const val SOFT_HYPHEN = "\u00AD"
+
+    private val abbreviationLike = setOf(
+        "ko", "ks", "ns", "nk", "mm", "ym", "ts", "vs", "os", "em", "ed", "ao", "ap", "ip", "ry", "oy", "ab",
+        "ma", "ti", "ke", "to", "pe", "la", "su", "kk", "vk", "pv", "kr", "eu", "yk", "nro", "klo", "vrt",
+        "jne", "tms", "yms", "esim", "km", "kg", "mg", "ml", "cm", "dl", "ps",
+    )
+
     private fun splitWord(value: String): List<String> {
         val lower = value.map { it.lowercaseChar() }
         val starts = mutableListOf(0)

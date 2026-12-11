@@ -65,9 +65,13 @@ class VoiceRecorderService(context: Context, private val storage: MediaStorageMa
                 }
                 recorder = newRecorder
                 newRecorder.apply {
-                    setAudioSource(MediaRecorder.AudioSource.MIC)
+                    // VOICE_RECOGNITION ohittaa automaattisen vahvistuksen, joka säröytti lähiäänitteitä.
+                    setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
                     setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                     setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                    setAudioChannels(1)
+                    setAudioSamplingRate(44_100)
+                    setAudioEncodingBitRate(128_000)
                     setOutputFile(storage.resolve(checkNotNull(currentPath)).absolutePath)
                     setOnErrorListener { failedRecorder, _, _ ->
                         scope.launch {

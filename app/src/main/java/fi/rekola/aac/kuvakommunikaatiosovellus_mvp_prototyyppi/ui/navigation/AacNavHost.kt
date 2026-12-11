@@ -64,7 +64,8 @@ fun AacNavHost(viewModel: UsageViewModel, editViewModel: EditViewModel, containe
             }, onEditSwipe = {
                 if (state.isReady) {
                     viewModel.resetInput()
-                    if (state.settings.editProtectionType in listOf(EditProtectionType.SWIPE, EditProtectionType.NONE))
+                    // Kolmen sormen ele on itsessään aikuisen tarkistus; vain PIN-suojaus kysytään vielä.
+                    if (state.settings.editProtectionType != EditProtectionType.PIN)
                         enterEdit()
                     else { viewModel.setScanBlocked(true); protectionVisible = true }
                 }

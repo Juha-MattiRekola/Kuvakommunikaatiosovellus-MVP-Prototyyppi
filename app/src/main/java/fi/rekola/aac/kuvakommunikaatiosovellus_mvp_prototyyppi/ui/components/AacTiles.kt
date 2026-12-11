@@ -4,12 +4,16 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
@@ -18,8 +22,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
@@ -98,16 +106,20 @@ fun FolderTile(
     modifier: Modifier = Modifier,
     editActions: TileEditActions? = null,
     imageModifier: Modifier = Modifier,
-) = AacTile(
-    label = folder.folder.title, description = "Kansio", images = folder.images,
-    background = Color(folder.folder.bgColor).copy(alpha = 1f),
-    text = Color(folder.folder.textColor), border = Color(folder.folder.textColor),
-    shape = FolderShape, activation = activation,
-    minPressDurationMs = minPressDurationMs, modifier = modifier,
-    showImage = true, compact = false,
-    editActions = editActions,
-    imageModifier = imageModifier,
-)
+) {
+    val vsd = folder.folder.pageType == "VSD"
+    AacTile(
+        label = folder.folder.title, description = if (vsd) "Tilannekuvasivu" else "Kansio", images = folder.images,
+        background = Color(folder.folder.bgColor).copy(alpha = 1f),
+        text = Color(folder.folder.textColor), border = Color(folder.folder.textColor),
+        shape = if (vsd) RoundedCornerShape(10.dp) else FolderShape, activation = activation,
+        minPressDurationMs = minPressDurationMs, modifier = modifier,
+        showImage = true, compact = false,
+        editActions = editActions,
+        imageModifier = imageModifier,
+        sceneFrame = vsd,
+    )
+}
 
 @Composable
 fun PictureCardTile(
@@ -146,6 +158,7 @@ private fun AacTile(
     compact: Boolean,
     editActions: TileEditActions?,
     imageModifier: Modifier,
+    sceneFrame: Boolean = false,
 ) {
     var pressed by remember { mutableStateOf(false) }
     val progress = remember { Animatable(0f) }
@@ -177,7 +190,11 @@ private fun AacTile(
                     )
                 }
                 if (pressed && minPressDurationMs > 0) stateDescription = "Pidä painettuna"
-                onClick(label = if (description == "Kansio") "Avaa kansio" else "Valitse kuvakortti") {
+                onClick(label = when (description) {
+                    "Kansio" -> "Avaa kansio"
+                    "Tilannekuvasivu" -> "Avaa tilannekuva"
+                    else -> "Valitse kuvakortti"
+                }) {
                     current.accessible()
                     true
                 }
@@ -232,7 +249,23 @@ private fun AacTile(
             if (pressed || editActions?.selected == true) foreground else contrastingColor(background, border),
         ),
     ) {
-        Column(Modifier.padding(top = if (compact) 6.dp else 14.dp, start = 6.dp, end = 6.dp, bottom = 8.dp),
+      Box(
+          if (sceneFrame) Modifier.fillMaxSize().drawBehind {
+              // Katkoviivainen kuvakehys erottaa tilannekuvasivun tavallisesta kansiosta.
+              val inset = 5.dp.toPx()
+              drawRoundRect(
+                  color = foreground,
+                  topLeft = Offset(inset, inset),
+                  size = Size(size.width - inset * 2, size.height - inset * 2),
+                  cornerRadius = CornerRadius(6.dp.toPx()),
+                  style = Stroke(width = 2.5.dp.toPx(),
+                      pathEffect = PathEffect.dashPathEffect(floatArrayOf(10.dp.toPx(), 6.dp.toPx()))),
+              )
+          } else Modifier,
+          propagateMinConstraints = !sceneFrame,
+      ) {
+        Column((if (sceneFrame) Modifier.fillMaxSize() else Modifier)
+            .padding(top = if (compact) 6.dp else if (sceneFrame) 30.dp else 14.dp, start = 6.dp, end = 6.dp, bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             if (showImage) BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 AacImage(images, Modifier.size(minOf(maxWidth, maxHeight)).then(imageModifier), foreground)
@@ -250,5 +283,16 @@ private fun AacTile(
                 )
             }
         }
+        if (sceneFrame) Row(
+            Modifier.align(Alignment.TopStart).padding(8.dp)
+                .background(foreground, RoundedCornerShape(6.dp))
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(Icons.Default.PhotoCamera, null, Modifier.size(16.dp), tint = background)
+            Text("Tilannekuva", color = background, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        }
+      }
     }
 }

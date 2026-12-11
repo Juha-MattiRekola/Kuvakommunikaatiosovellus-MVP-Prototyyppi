@@ -2,7 +2,13 @@ package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.media
 
 import android.content.ContentResolver
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
+import android.os.Build
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -68,6 +74,64 @@ class MediaStorageManager(filesDir: File) {
         }
     }
 
+    /**
+     * Kiertää kuvan 90° myötäpäivään ja tallentaa sen uuteen tiedostoon. Alkuperäinen säilyy, jotta
+     * muokkauserän peruutus toimii. EXIF-suunta otetaan huomioon, joten tulos vastaa näkyvää kuvaa.
+     */
+    suspend fun rotateImageClockwise(relativePath: String): String = withContext(Dispatchers.IO) {
+        val source = resolve(relativePath)
+        if (!source.isFile) throw IOException("Taustakuvaa ei löydy.")
+        val extension = relativePath.substringAfterLast('.', "").lowercase()
+        val decoded = decodeUpright(source) ?: throw IOException("Taustakuvaa ei voitu lukea.")
+        val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height,
+            Matrix().apply { postRotate(90f) }, true)
+        if (rotated !== decoded) decoded.recycle()
+        val png = extension in setOf("png", "webp", "gif")
+        val path = createPath("images", "img", if (png) "png" else "jpg")
+        var completed = false
+        try {
+            resolve(path).outputStream().use { output ->
+                val ok = if (png) rotated.compress(Bitmap.CompressFormat.PNG, 100, output)
+                    else rotated.compress(Bitmap.CompressFormat.JPEG, 92, output)
+                if (!ok) throw IOException("Käännettyä kuvaa ei voitu tallentaa.")
+            }
+            completed = true
+            path
+        } finally {
+            rotated.recycle()
+            if (!completed) delete(path)
+        }
+    }
+
+    private fun decodeUpright(file: File): Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val longest = maxOf(info.size.width, info.size.height)
+                if (longest > MAX_ROTATE_SIDE) decoder.setTargetSampleSize((longest + MAX_ROTATE_SIDE - 1) / MAX_ROTATE_SIDE)
+            }
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > MAX_ROTATE_SIDE) sample *= 2
+        val bitmap = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: return null
+        val degrees = try {
+            when (ExifInterface(file.absolutePath).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+        } catch (_: IOException) { 0f }
+        if (degrees == 0f) return bitmap
+        val upright = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height,
+            Matrix().apply { postRotate(degrees) }, true)
+        if (upright !== bitmap) bitmap.recycle()
+        return upright
+    }
+
     /** Puuttuva tiedosto palauttaa false; hakemistot ja virheelliset polut hylätään. */
     fun delete(relativePath: String): Boolean {
         val file = resolve(relativePath)
@@ -90,5 +154,9 @@ class MediaStorageManager(filesDir: File) {
         if (!parent.isDirectory && !parent.mkdirs()) throw IOException("Mediakansiota ei voitu luoda.")
         if (!file.createNewFile()) throw IOException("Mediatiedostoa ei voitu luoda.")
         return path
+    }
+
+    private companion object {
+        const val MAX_ROTATE_SIDE = 4096
     }
 }

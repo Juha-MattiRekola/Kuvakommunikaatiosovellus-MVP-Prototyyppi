@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.zIndex
@@ -336,57 +337,87 @@ private fun CommunicationGrid(
 @Composable
 private fun NavigationBar(state: UsageUiState, vm: UsageViewModel, vertical: Boolean, categories: () -> Unit) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val primaryLabels = setOf("kyllä", "ei")
+    val coreWords = state.coreWords.take(5)
+    val primary = coreWords.filter { it.card.label.trim().lowercase() in primaryLabels }
+        .ifEmpty { coreWords.take(2) }
+    val extra = coreWords - primary.toSet()
+    // Skannauksessa ponnahdusvalikko ei toimi laitteistokytkimillä, joten kaikki sanat näytetään suoraan.
+    val inlineExtra = state.settings.scanModeEnabled
+    val entryHeight = if (landscape) 64.dp else 76.dp
     Surface(tonalElevation = 2.dp) {
-        BoxWithConstraints(if (vertical) Modifier.width(120.dp).fillMaxHeight() else Modifier.fillMaxWidth()) {
-            val columns = ((maxWidth.value - 8) / 88).toInt().coerceIn(1, 7)
-            val entryWidth = if (vertical) 104.dp else (maxWidth - 17.dp - 8.dp * (columns - 1)) / columns
-            val entries: @Composable () -> Unit = {
-                if (state.canGoBack && state.currentFolder?.folder?.pageType == "VSD")
-                    FilledTonalButton(vm::goBack,
-                        Modifier.width(entryWidth).heightIn(min = 48.dp).scanHighlight(state.scanKey == "back")) { Text("Takaisin") }
-                FilledTonalButton(onClick = vm::goHome,
-                    modifier = Modifier.width(entryWidth).heightIn(min = 48.dp).scanHighlight(state.scanKey == "home"),
+        val navButton: @Composable (String, androidx.compose.ui.graphics.vector.ImageVector, String, Modifier, () -> Unit) -> Unit =
+            { label, icon, key, modifier, onClick ->
+                FilledTonalButton(onClick = onClick,
+                    modifier = modifier.heightIn(min = 56.dp).scanHighlight(state.scanKey == key),
                     contentPadding = PaddingValues(4.dp)) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.Home, null)
-                        Text("Koti")
+                        Icon(icon, null)
+                        Text(label, maxLines = 1, style = MaterialTheme.typography.labelLarge)
                     }
                 }
-                FilledTonalButton(onClick = categories,
-                    modifier = Modifier.width(entryWidth).heightIn(min = 48.dp).scanHighlight(state.scanKey == "categories"),
-                    contentPadding = PaddingValues(4.dp)) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.Category, null)
-                        Text("Kansiot")
-                    }
-                }
-                state.coreWords.take(5).forEach { card ->
-                    PictureCardTile(card, cardActivation(vm, card), state.settings.minPressDurationMs,
-                        Modifier.width(entryWidth).height(if (landscape) 92.dp else 112.dp)
-                            .scanHighlight(state.scanKey == "core:${card.card.id}"), compact = true)
-                }
-
             }
-            if (vertical) {
-                val scroll = rememberScrollState()
-                val scope = rememberCoroutineScope()
-                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (state.settings.showGridScrollArrows) AacIconButton(
-                        "Selaa ydinsanoja ylöspäin", Icons.Default.KeyboardArrowUp, scroll.canScrollBackward,
-                    ) { scope.launch { scroll.animateScrollBy(-scroll.viewportSize.toFloat()) } }
-                    Column(Modifier.weight(1f).verticalScroll(scroll).padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally) { entries() }
-                    if (state.settings.showGridScrollArrows) AacIconButton(
-                        "Selaa ydinsanoja alaspäin", Icons.Default.KeyboardArrowDown, scroll.canScrollForward,
-                    ) { scope.launch { scroll.animateScrollBy(scroll.viewportSize.toFloat()) } }
+        val coreTile: @Composable (CardWithImages, Modifier) -> Unit = { card, modifier ->
+            PictureCardTile(card, cardActivation(vm, card), state.settings.minPressDurationMs,
+                modifier.scanHighlight(state.scanKey == "core:${card.card.id}"), compact = true)
+        }
+        val moreWords: @Composable (Modifier) -> Unit = { modifier ->
+            var open by remember { mutableStateOf(false) }
+            Box(modifier) {
+                FilledTonalButton(onClick = { open = true },
+                    modifier = Modifier.fillMaxSize().heightIn(min = 56.dp)
+                        .semantics { stateDescription = if (open) "Valikko auki" else "Valikko kiinni" },
+                    contentPadding = PaddingValues(4.dp)) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.Forum, null)
+                        Text("Muut sanat", maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                    }
                 }
-            } else FlowRow(
-                Modifier.fillMaxWidth().padding(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                maxItemsInEachRow = columns,
-            ) { entries() }
+                DropdownMenu(open, onDismissRequest = { open = false }) {
+                    extra.forEach { card ->
+                        DropdownMenuItem(
+                            text = { Text(card.card.label, style = MaterialTheme.typography.titleMedium) },
+                            leadingIcon = { AacImage(card.images, Modifier.size(40.dp)) },
+                            onClick = { open = false; vm.accessibleCard(card) },
+                            modifier = Modifier.heightIn(min = 56.dp)
+                                .semantics { contentDescription = "Kuvakortti: ${card.card.label}" },
+                        )
+                    }
+                }
+            }
+        }
+        if (vertical) {
+            val scroll = rememberScrollState()
+            val scope = rememberCoroutineScope()
+            Column(Modifier.width(120.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (state.settings.showGridScrollArrows) AacIconButton(
+                    "Selaa ydinsanoja ylöspäin", Icons.Default.KeyboardArrowUp, scroll.canScrollBackward,
+                ) { scope.launch { scroll.animateScrollBy(-scroll.viewportSize.toFloat()) } }
+                Column(Modifier.weight(1f).verticalScroll(scroll).padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    val entry = Modifier.width(104.dp)
+                    navButton("Koti", Icons.Default.Home, "home", entry, vm::goHome)
+                    navButton("Kansiot", Icons.Default.Category, "categories", entry, categories)
+                    primary.forEach { coreTile(it, entry.height(96.dp)) }
+                    if (inlineExtra) extra.forEach { coreTile(it, entry.height(96.dp)) }
+                    else if (extra.isNotEmpty()) moreWords(entry.height(64.dp))
+                }
+                if (state.settings.showGridScrollArrows) AacIconButton(
+                    "Selaa ydinsanoja alaspäin", Icons.Default.KeyboardArrowDown, scroll.canScrollForward,
+                ) { scope.launch { scroll.animateScrollBy(scroll.viewportSize.toFloat()) } }
+            }
+        } else Row(
+            Modifier.fillMaxWidth().height(entryHeight).padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val entry = Modifier.weight(1f).fillMaxHeight()
+            navButton("Koti", Icons.Default.Home, "home", entry, vm::goHome)
+            navButton("Kansiot", Icons.Default.Category, "categories", entry, categories)
+            primary.forEach { coreTile(it, entry) }
+            if (inlineExtra) extra.forEach { coreTile(it, entry) }
+            else if (extra.isNotEmpty()) moreWords(entry)
         }
     }
 }

@@ -54,3 +54,12 @@ Lue aina arkkitehtuuri-, tietomalli- ja saavutettavuusvaatimukset tiedostosta `.
 - Automaattinen valinta: näyttökosketus, Enter, välilyönti, DPAD-keskipainike tai äänenvoimakkuus ylös. Manuaalinen Seuraava: välilyönti, Tab, nuoli oikealle/alas tai äänenvoimakkuus alas; Valitse: Enter, DPAD-keskipainike tai äänenvoimakkuus ylös. Pitkän näppäinpainalluksen toistoa ei käsitellä uutena valintana.
 - Skannaustilan kansiovalinta pysyy aktiviteetin ikkunassa, jotta laitteistokytkimet toimivat myös siinä. Lukko ja kolmen sormen ele ovat käytettävissä kosketuskerroksesta huolimatta.
 - ZIP-arkiston versio säilyy 1:nä. Uudet skannausasetukset puuttuvasta vanhasta arkistosta saavat oletusarvot; VSD-taustojen `icon:`-tunnisteet säilyvät ilman mediatiedostoa. Taustakuvat ja alueiden äänitteet viedään ja palautetaan muiden medioiden tavoin.
+
+## Käyttäjätestauksen parannukset
+- Kolmen sormen alaspyyhkäisy avaa muokkaustilan suoraan kertolasku-, vahvistus-, pyyhkäisy- ja ei suojausta -tiloissa. PIN-suojaus kysytään myös eleellä. Lukkopainike kysyy aina asetetun tarkistuksen. Kertolaskun ja PIN:n Valmis-näppäin toimii kuin Avaa.
+- Navigaatiopalkissa näkyvät Kyllä ja Ei. Muut ydinsanat ovat Muut sanat -valikossa. Skannauksessa kaikki ydinsanat näkyvät suoraan. VSD-sivun Takaisin on sivun yläreunassa, ei navigaatiopalkissa.
+- Viestipalkin vähimmäiskorkeus on 84 dp ja sen painikkeet 56 dp. VSD-kansiot erottuvat katkoviivakehyksellä ja Tilannekuva-merkillä.
+- Tavutuspuheessa suurennus näkyy vähintään `max(perusaika, 3,2 s, 1,4 s + 450 ms × tavut)` ja lisäksi puheen loppuun asti, enintään 20 s. Lyhennetyn näköiset tavut, kuten "ko", saavat TTS:lle pehmeän tavuviivan, eikä tavuihin välitetä välimerkkejä.
+- Äänitys käyttää VOICE_RECOGNITION-lähdettä, MPEG-4/AAC-muotoa, monoa, 44,1 kHz:n näytteenottotaajuutta ja 128 kbit/s:n bittinopeutta. Värinä on 45 ms:n kertaisku Vibrator-rajapinnalla.
+- VSD-taustakuvan kääntö tallentaa uuden kuvatiedoston ja kiertää alueet samalla `VsdGeometry.rotateClockwise`-funktiolla. Uusi alue jää ensin hienosäätötilaan, jossa on kahvat ja siirtopainikkeet. Valmis avaa alueen tiedot.
+- Sovelluksen nimi on Symbo. Ikoni on adaptiivinen vektori: tumma sininen #0D2B52 tausta ja oranssi #FF9500 puhekupla. Rasteri-mipmapeja ei käytetä, koska minSdk on 26.

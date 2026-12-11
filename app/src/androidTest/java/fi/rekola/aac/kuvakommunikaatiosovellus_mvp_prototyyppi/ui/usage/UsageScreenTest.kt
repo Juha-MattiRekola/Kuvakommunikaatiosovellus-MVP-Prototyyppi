@@ -136,8 +136,9 @@ class UsageScreenTest {
                 settings(testSettings.copy(navBarPosition = position, showGridScrollArrows = true))
                 compose.onNodeWithText("Koti").assertIsDisplayed()
                 if (position == NavBarPosition.LEFT || position == NavBarPosition.RIGHT) {
-                    compose.onNodeWithContentDescription("Kuvakortti: Tarvitsen apua").performScrollTo()
+                    compose.onNodeWithText("Muut sanat").performScrollTo()
                 }
+                compose.onNodeWithText("Muut sanat").performClick()
                 compose.onNodeWithContentDescription("Kuvakortti: Tarvitsen apua").assertIsDisplayed()
                 compose.onNodeWithContentDescription("Kuvakortti: Tarvitsen apua").performClick()
                 compose.onNodeWithContentDescription("Toista lause: Tarvitsen apua").assertExists()

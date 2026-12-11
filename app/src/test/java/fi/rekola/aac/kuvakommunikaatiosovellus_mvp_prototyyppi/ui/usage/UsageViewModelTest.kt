@@ -457,4 +457,10 @@ class UsageViewModelTest {
         override suspend fun stop() = Unit
         override suspend fun release() = Unit
     }
+
+    @Test fun syllableEnlargementLastsLongEnoughForSyllableSpeech() {
+        assertEquals(3200L, UsageViewModel.syllableEnlargeDurationMs(850, 2))
+        assertEquals(1400L + 10 * 450L, UsageViewModel.syllableEnlargeDurationMs(850, 10))
+        assertEquals(9000L, UsageViewModel.syllableEnlargeDurationMs(9000, 1))
+    }
 }

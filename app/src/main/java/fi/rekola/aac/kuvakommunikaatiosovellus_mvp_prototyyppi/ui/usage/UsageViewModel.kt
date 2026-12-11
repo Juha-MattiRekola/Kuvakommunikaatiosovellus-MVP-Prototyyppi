@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class UsageViewModel(
     private val repository: UsageRepository,
@@ -242,11 +243,14 @@ class UsageViewModel(
 
     private suspend fun selectCard(card: CardWithImages, preserveForms: Boolean = false, addToMessage: Boolean = true) {
         val settings = uiState.value.settings
+        var syllableCount = 0
         val forms = try {
             val parsed = wordFormsParser.parse(card.card.wordForms)
-            parsed.copy(syllables = FinnishSyllabifier.display(FinnishSyllabifier.syllabify(
+            val words = FinnishSyllabifier.syllabify(
                 card.card.speechText?.takeIf(String::isNotBlank) ?: card.card.label, parsed,
-            )))
+            )
+            syllableCount = words.sumOf { it.size }
+            parsed.copy(syllables = FinnishSyllabifier.display(words))
         } catch (error: IllegalArgumentException) {
             report("Sanan muotoja ei voitu näyttää.", error)
             WordForms()
@@ -259,15 +263,20 @@ class UsageViewModel(
             )
         }
         enlargement?.cancel()
-        val duration = when (settings.enlargeSpeed) {
+        val baseDuration = when (settings.enlargeSpeed) {
             EnlargeSpeed.SLOW -> 1400L
             EnlargeSpeed.MEDIUM -> 850L
             EnlargeSpeed.FAST -> 450L
             EnlargeSpeed.OFF -> 0L
         }
+        val syllableSpeech = settings.wordSupportMode == WordSupportMode.SYLLABLES && settings.speakOnCardTap
+        val duration = if (baseDuration > 0 && syllableSpeech) syllableEnlargeDurationMs(baseDuration, syllableCount)
+            else baseDuration
         mutableState.update { it.copy(enlargedCard = card.takeIf { duration > 0 }) }
         if (duration > 0) enlargement = viewModelScope.launch {
             delay(duration)
+            // Tavutettu puhe voi kestää laskettua pidempään; kortti pysyy näkyvissä puheen loppuun.
+            if (syllableSpeech) withTimeoutOrNull(MAX_SYLLABLE_WAIT_MS) { audio.state.first { !it.isSpeaking } }
             mutableState.update { it.copy(enlargedCard = null) }
         }
         haptic(settings)
@@ -337,5 +346,13 @@ class UsageViewModel(
     override fun onCleared() {
         scanController.pause()
         inputGuard.reset()
+    }
+
+    companion object {
+        private const val MAX_SYLLABLE_WAIT_MS = 20_000L
+
+        /** Tavutuspuheen vähimmäisnäkyvyys: normaali sana, tauko ja noin 450 ms tavua kohti, vähintään 3,2 s. */
+        internal fun syllableEnlargeDurationMs(baseDurationMs: Long, syllableCount: Int): Long =
+            maxOf(baseDurationMs, 3_200L, 1_400L + syllableCount.coerceAtLeast(0) * 450L)
     }
 }

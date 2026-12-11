@@ -1,6 +1,7 @@
 package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.edit
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,6 +33,10 @@ fun EditProtectionDialog(settings: AppSettings, onDismiss: () -> Unit, onUnlock:
     var incorrect by remember { mutableStateOf(false) }
     val pin = settings.editProtectionType == EditProtectionType.PIN
     val input = pin || settings.editProtectionType == EditProtectionType.MATH
+    val submit = {
+        dialogInput?.dismiss()
+        if (EditProtection.accepts(settings, answer, challenge)) onUnlock() else incorrect = true
+    }
     AlertDialog(
         onDismissRequest = { dialogInput?.dismiss(); onDismiss() },
         modifier = dialogInput?.outsideTouchModifier() ?: Modifier,
@@ -53,17 +58,14 @@ fun EditProtectionDialog(settings: AppSettings, onDismiss: () -> Unit, onUnlock:
                     keyboardOptions = KeyboardOptions(
                         keyboardType = if (pin) KeyboardType.NumberPassword else KeyboardType.Number,
                         imeAction = ImeAction.Done),
-                    keyboardActions = editorInput.keyboardActions,
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
                     visualTransformation = if (pin) PasswordVisualTransformation() else VisualTransformation.None,
                 )
                 if (incorrect) Text("Vastaus ei ole oikein. Yritä uudelleen.", color = MaterialTheme.colorScheme.error)
             }
         },
         confirmButton = {
-            TextButton({
-                dialogInput?.dismiss()
-                if (EditProtection.accepts(settings, answer, challenge)) onUnlock() else incorrect = true
-            }, Modifier.heightIn(min = 48.dp)) { Text("Avaa") }
+            TextButton(submit, Modifier.heightIn(min = 48.dp)) { Text("Avaa") }
         },
         dismissButton = { TextButton({ dialogInput?.dismiss(); onDismiss() }, Modifier.heightIn(min = 48.dp)) { Text("Peruuta") } },
     )

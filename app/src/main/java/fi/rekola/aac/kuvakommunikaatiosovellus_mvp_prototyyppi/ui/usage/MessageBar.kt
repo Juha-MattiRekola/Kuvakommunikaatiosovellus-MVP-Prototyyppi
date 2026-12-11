@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.AacImage
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.scanHighlight
@@ -28,12 +29,17 @@ internal fun AacIconButton(
     label: String,
     icon: ImageVector,
     enabled: Boolean = true,
+    size: Dp = 48.dp,
+    iconSize: Dp = 24.dp,
     onClick: () -> Unit,
 ) {
-    IconButton(onClick, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp), enabled = enabled) {
-        Icon(icon, contentDescription = label)
+    IconButton(onClick, modifier = Modifier.sizeIn(minWidth = size, minHeight = size), enabled = enabled) {
+        Icon(icon, contentDescription = label, modifier = Modifier.size(iconSize))
     }
 }
+
+private val MessageButtonSize = 56.dp
+private val MessageIconSize = 32.dp
 
 @Composable
 internal fun MessageBar(state: UsageUiState, viewModel: UsageViewModel, onRequestEdit: (() -> Unit)? = null) {
@@ -51,13 +57,14 @@ internal fun MessageBar(state: UsageUiState, viewModel: UsageViewModel, onReques
         if (state.messageBarCards.isNotEmpty()) scroll.animateScrollToItem(state.messageBarCards.lastIndex)
     }
     Surface(tonalElevation = 2.dp) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 84.dp).padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
             if (state.settings.showMessageBarArrows) AacIconButton(
                 "Vieritä viestiä vasemmalle", Icons.Default.ChevronLeft,
                 if (state.isMessageFlipped) scroll.canScrollForward else scroll.canScrollBackward,
             ) { scrollByCard(-1) }
             Box(
-                Modifier.weight(1f).height(if (landscape) 80.dp else 104.dp)
+                Modifier.weight(1f).height(if (landscape) 84.dp else 112.dp)
                     .scanHighlight(state.scanKey == "sentence")
                     .clickable(enabled = state.messageBarCards.isNotEmpty(), onClickLabel = "Toista koko lause") {
                         viewModel.speakSentence()
@@ -71,11 +78,13 @@ internal fun MessageBar(state: UsageUiState, viewModel: UsageViewModel, onReques
                 if (state.messageBarCards.isEmpty()) Text("Valitse kuvia viestiin", Modifier.padding(12.dp))
                 LazyRow(
                     state = scroll, modifier = Modifier.fillMaxSize().rotate(if (state.isMessageFlipped) 180f else 0f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     itemsIndexed(state.messageBarCards) { _, card ->
-                        Column(Modifier.width(128.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            AacImage(card.images, Modifier.size(if (landscape) 32.dp else 48.dp))
+                        Column(Modifier.widthIn(min = 64.dp, max = 104.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            AacImage(card.images, Modifier.size(if (landscape) 40.dp else 56.dp))
                             Text(card.card.label, maxLines = 2, textAlign = TextAlign.Center,
                                 style = if (landscape) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium)
                         }
@@ -86,23 +95,43 @@ internal fun MessageBar(state: UsageUiState, viewModel: UsageViewModel, onReques
                 "Vieritä viestiä oikealle", Icons.Default.ChevronRight,
                 if (state.isMessageFlipped) scroll.canScrollBackward else scroll.canScrollForward,
             ) { scrollByCard(1) }
-            val deleteActions: @Composable () -> Unit = {
-              Box(Modifier.scanHighlight(state.scanKey == "removeLast")) {
-                AacIconButton("Poista viimeinen kuva", Icons.AutoMirrored.Filled.Backspace,
-                    state.messageBarCards.isNotEmpty(), viewModel::removeLastMessageCard)
-              }
-              Box(Modifier.scanHighlight(state.scanKey == "clearMessage")) {
-                AacIconButton("Tyhjennä viesti", Icons.Default.DeleteSweep,
-                    state.messageBarCards.isNotEmpty(), viewModel::clearMessageBar)
-              }
+            val removeLast: @Composable () -> Unit = {
+                Box(Modifier.scanHighlight(state.scanKey == "removeLast")) {
+                    AacIconButton("Poista viimeinen kuva", Icons.AutoMirrored.Filled.Backspace,
+                        state.messageBarCards.isNotEmpty(), MessageButtonSize, MessageIconSize,
+                        viewModel::removeLastMessageCard)
+                }
             }
-            if (landscape) Row { deleteActions() } else Column { deleteActions() }
-            Box(Modifier.scanHighlight(state.scanKey == "flipMessage")) { AacIconButton(
-                if (state.isMessageFlipped) "Käännä viesti itseä kohti" else "Käännä viesti keskustelukumppanille",
-                Icons.Default.ScreenRotation, onClick = viewModel::flipMessageBar,
-            ) }
-            if (onRequestEdit != null)
-                AacIconButton("Avaa aikuisen lukitus", Icons.Default.Lock, onClick = onRequestEdit)
+            val clear: @Composable () -> Unit = {
+                Box(Modifier.scanHighlight(state.scanKey == "clearMessage")) {
+                    AacIconButton("Tyhjennä viesti", Icons.Default.DeleteSweep,
+                        state.messageBarCards.isNotEmpty(), MessageButtonSize, MessageIconSize,
+                        viewModel::clearMessageBar)
+                }
+            }
+            val flip: @Composable () -> Unit = {
+                Box(Modifier.scanHighlight(state.scanKey == "flipMessage")) { AacIconButton(
+                    if (state.isMessageFlipped) "Käännä viesti itseä kohti" else "Käännä viesti keskustelukumppanille",
+                    Icons.Default.ScreenRotation, size = MessageButtonSize, iconSize = MessageIconSize,
+                    onClick = viewModel::flipMessageBar,
+                ) }
+            }
+            val lock: @Composable () -> Unit = {
+                if (onRequestEdit != null) AacIconButton("Avaa aikuisen lukitus", Icons.Default.Lock,
+                    size = MessageButtonSize, iconSize = 28.dp, onClick = onRequestEdit)
+            }
+            Spacer(Modifier.width(6.dp))
+            if (landscape) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    removeLast(); clear(); flip(); lock()
+                }
+            } else {
+                // Pystyasennossa painikkeet 2 × 2 -ruudukkona, jotta viestille jää leveyttä.
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { removeLast(); clear() }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { flip(); lock() }
+                }
+            }
         }
     }
 }

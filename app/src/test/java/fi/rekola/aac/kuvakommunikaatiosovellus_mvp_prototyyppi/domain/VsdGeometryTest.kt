@@ -95,4 +95,22 @@ class VsdGeometryTest {
 
     private fun hit(coords: VsdHotspotCoords, x: Float, y: Float) =
         VsdGeometry.contains(coords, VsdPoint(x, y), 400f, 200f)
+
+    @Test fun rotateClockwiseKeepsShapesOnTheSameImageContent() {
+        val rotated = VsdGeometry.rotateClockwise(rectangle) as VsdHotspotCoords.Rectangle
+        assertEquals(.4f, rotated.x, 1e-5f)
+        assertEquals(.1f, rotated.y, 1e-5f)
+        assertEquals(.4f, rotated.width, 1e-5f)
+        assertEquals(.3f, rotated.height, 1e-5f)
+        val circleRotated = VsdGeometry.rotateClockwise(VsdHotspotCoords.Circle(.2f, .3f, .1f)) as VsdHotspotCoords.Circle
+        assertEquals(.7f, circleRotated.cx, 1e-5f)
+        assertEquals(.2f, circleRotated.cy, 1e-5f)
+        assertEquals(.1f, circleRotated.radius, 1e-5f)
+        val free = VsdGeometry.rotateClockwise(polygon) as VsdHotspotCoords.Freeform
+        assertEquals(VsdPoint(.9f, .1f), free.points.first())
+        var shape: VsdHotspotCoords = rectangle
+        repeat(4) { shape = VsdGeometry.rotateClockwise(shape) }
+        val back = shape as VsdHotspotCoords.Rectangle
+        assertEquals(rectangle.x, back.x, 1e-5f); assertEquals(rectangle.y, back.y, 1e-5f)
+    }
 }

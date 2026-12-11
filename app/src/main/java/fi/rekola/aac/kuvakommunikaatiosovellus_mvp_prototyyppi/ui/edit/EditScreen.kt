@@ -39,7 +39,8 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
     }
     Column(Modifier.fillMaxSize()) {
         Text("Muokkaustila", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleMedium)
-        FlowRow(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlowRow(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
             EditButton("Poistu muokkaustilasta", Icons.Default.Lock, !state.busy) { vm.exit(onExit) }
             EditButton("Kumoa (${state.undoCount})", Icons.AutoMirrored.Filled.Undo,
                 state.undoCount > 0 && !state.busy, onClick = vm::undoDeletion)
@@ -127,7 +128,8 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
                 }, confirmButton = { TextButton({ move = false }, Modifier.heightIn(min = 48.dp)) { Text("OK") } })
         }
         if (state.selectionMode) Surface(tonalElevation = 4.dp) {
-            FlowRow(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 EditButton("Poista valitut", Icons.Default.Delete,
                     !state.busy && (state.selectedCards.isNotEmpty() || state.selectedFolders.isNotEmpty()), onClick = vm::deleteSelected)
                 if (state.selectedCards.size >= 2) EditButton("Muokkaa valittuja", Icons.Default.Edit, !state.busy) {

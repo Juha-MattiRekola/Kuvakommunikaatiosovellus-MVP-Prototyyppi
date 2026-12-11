@@ -47,4 +47,13 @@ class FinnishSyllabifierTest {
             "ey", "äy", "öy", "ie", "uo", "yö", "aa", "ee", "ii", "oo", "uu", "yy", "ää", "öö",
         ).forEach { assertEquals(listOf(listOf(it)), FinnishSyllabifier.syllabify(it)) }
     }
+
+    @Test fun `speech text never sends abbreviation-like syllables or punctuation to TTS`() {
+        assertEquals("ko\u00AD", FinnishSyllabifier.speechText("ko"))
+        assertEquals("ko\u00AD", FinnishSyllabifier.speechText("-ko."))
+        assertEquals("tois", FinnishSyllabifier.speechText("Tois-"))
+        assertEquals("tai", FinnishSyllabifier.speechText("tai"))
+        val syllables = FinnishSyllabifier.syllabify("Toistaisitko uudelleen").flatten()
+        assertTrue(syllables.map(FinnishSyllabifier::speechText).none { it.contains('.') || it.contains('-') })
+    }
 }
