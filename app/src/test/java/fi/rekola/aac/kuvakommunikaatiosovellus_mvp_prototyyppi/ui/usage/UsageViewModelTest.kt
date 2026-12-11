@@ -5,12 +5,14 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.StarterVocabulary
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KansioEntity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvakorttiEntity
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.VsdHotspotEntity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.CardWithImages
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.FolderWithImages
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.UsageRepository
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.audio.AudioFeedback
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.audio.AudioFeedbackState
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.TouchInputGuard
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.ScanCommand
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +34,81 @@ class UsageViewModelTest {
     private val haptics = mutableListOf<AppSettings>()
     private lateinit var vm: UsageViewModel
     private val card = repository.cards.first { !it.card.isCoreWord }
+
+    @Test fun `VSD scan order starts with hotspots then hybrid cards and navigation`() = runTest(dispatcher) {
+        repository.vsdFolderId = 2
+        repository.settings.value = AppSettings(scanModeEnabled = true, scanMethod = ScanMethod.MANUAL, doubleTapBlockMs = 0)
+        repository.hotspots.value = listOf(
+            VsdHotspotEntity(
+                id = 87, folderId = 2, label = "Toinen", coordsJson = "[0,0,1,1]", scanIndex = 5),
+            VsdHotspotEntity(
+                id = 88, folderId = 2, label = "Ensimmäinen", coordsJson = "[0,0,1,1]", scanIndex = 1),
+        )
+        runCurrent()
+        vm.openFolder(2); vm.setUsageVisible(true); runCurrent()
+        val keys = vm.scanController.state.value.targets
+        assertEquals(listOf("hotspot:88", "hotspot:87"), keys.take(2))
+        assertTrue(keys.drop(2).first().startsWith("card:"))
+        assertTrue(keys.indexOf("back") > keys.indexOf("card:${vm.uiState.value.cards.last().card.id}"))
+        assertTrue("home" in keys && "categories" in keys)
+        vm.scanController.command(ScanCommand.SELECT)
+        runCurrent()
+        assertEquals("Ensimmäinen", vm.uiState.value.messageBarCards.single().card.label)
+        assertEquals("Ensimmäinen", audio.spokenCards.single().label)
+    }
+
+    @Test fun `hotspot uses hold guard recorded audio message and syllable feedback`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(minPressDurationMs = 600, wordSupportMode = WordSupportMode.SYLLABLES)
+        repository.hotspots.value = listOf(VsdHotspotEntity(
+            id = 80, folderId = 1, label = "Vesi", audioPath = "audio/water.m4a", coordsJson = "[0,0,1,1]"))
+        runCurrent()
+        val hotspot = vm.uiState.value.hotspots.single()
+        assertTrue(vm.beginPress(1))
+        now = 599
+        assertFalse(vm.releaseHotspot(1, hotspot, held = true))
+        now = 600
+        assertTrue(vm.releaseHotspot(1, hotspot, held = true)); runCurrent()
+        assertEquals("Vesi", vm.uiState.value.messageBarCards.single().card.label)
+        assertEquals("audio/water.m4a", audio.syllableCards.single().audioPath)
+        assertEquals("Ve-si", vm.uiState.value.wordForms.syllables)
+        assertEquals(1, haptics.size)
+        now = 2000
+        assertFalse(vm.releaseHotspot(1, hotspot))
+        vm.cancelPress(1)
+        assertEquals(1, audio.syllableCards.size)
+    }
+
+    @Test fun `hotspot target navigation speaks without adding a message`() = runTest(dispatcher) {
+        repository.hotspots.value = listOf(VsdHotspotEntity(
+            id = 81, folderId = 1, targetId = 2, label = "Ruokaan", coordsJson = "[0,0,1,1]"))
+        runCurrent()
+        assertTrue(vm.accessibleHotspot(vm.uiState.value.hotspots.single())); runCurrent()
+        assertEquals(2L, vm.uiState.value.currentFolderId)
+        assertEquals("Ruokaan", audio.spokenCards.single().label)
+        assertTrue(vm.uiState.value.messageBarCards.isEmpty())
+    }
+
+    @Test fun `scan targets pause for protection and hidden usage and reset with navigation`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(scanModeEnabled = true, scanMethod = ScanMethod.MANUAL,
+            scanIncludeNavigation = false)
+        runCurrent()
+        assertFalse(vm.scanController.state.value.running)
+        vm.setUsageVisible(true); runCurrent()
+        assertEquals(vm.uiState.value.folders.map { "folder:${it.folder.id}" }, vm.scanController.state.value.targets)
+        vm.scanController.command(ScanCommand.NEXT)
+        runCurrent()
+        assertEquals(1, vm.scanController.state.value.index)
+        vm.setScanBlocked(true); runCurrent()
+        assertFalse(vm.scanController.state.value.running)
+        vm.setScanBlocked(false); runCurrent()
+        assertTrue(vm.scanController.state.value.running)
+        vm.openFolder(2); runCurrent()
+        assertEquals(0, vm.scanController.state.value.index)
+        assertTrue("back" in vm.scanController.state.value.targets)
+        assertFalse("home" in vm.scanController.state.value.targets)
+        vm.setUsageVisible(false); runCurrent()
+        assertFalse(vm.scanController.state.value.running)
+    }
 
     @Before fun setUp() {
         Dispatchers.setMain(dispatcher)
@@ -339,6 +416,11 @@ class UsageViewModelTest {
     }
 
     private class FakeRepository : UsageRepository {
+        var vsdFolderId: Long? = null
+        val hotspots = MutableStateFlow(emptyList<VsdHotspotEntity>())
+        override fun observeHotspots(folderId: Long) = hotspots.map { rows ->
+            rows.filter { it.folderId == folderId && !it.isDeleted }.sortedWith(compareBy({ it.scanIndex }, { it.id }))
+        }
         override val settings = MutableStateFlow(AppSettings())
         val folders = StarterVocabulary.folders.map { FolderWithImages(it, emptyList()) }
         val cards = StarterVocabulary.cards.map { CardWithImages(it, emptyList()) }
@@ -346,7 +428,9 @@ class UsageViewModelTest {
         override suspend fun initialize() { initializations++ }
         override fun observeChildren(parentId: Long?) = flowOf(folders.filter { it.folder.parentId == parentId })
         override fun observeActiveFolders() = flowOf(folders)
-        override fun observeFolder(id: Long) = flowOf(folders.firstOrNull { it.folder.id == id })
+        override fun observeFolder(id: Long) = flowOf(folders.firstOrNull { it.folder.id == id }?.let {
+            if (id == vsdFolderId) it.copy(folder = it.folder.copy(pageType = "VSD", vsdBgPath = "icon:home")) else it
+        })
         override fun observeFolderCards(folderId: Long) =
             flowOf(cards.filter { it.card.folderId == folderId && !it.card.isCoreWord })
         override fun observeCoreWords() = flowOf(cards.filter { it.card.isCoreWord })

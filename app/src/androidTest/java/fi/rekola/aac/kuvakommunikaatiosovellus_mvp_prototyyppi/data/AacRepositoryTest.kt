@@ -71,6 +71,51 @@ class AacRepositoryTest {
     }
 
     @Test
+    fun vsdPageAndHotspotsAreAtomicOrderedAndUndoable() = runBlocking {
+        val scene = FolderWithImages(folder(parent = 1).copy(pageType = "VSD", vsdBgPath = "images/scene.jpg"), emptyList())
+        val result = repository.saveVsdPage(scene, listOf(
+            hotspot(0).copy(id = -1, label = "Ensimmäinen", shapeType = "RECTANGLE"),
+            hotspot(0).copy(id = -2, label = "Toinen", shapeType = "CIRCLE",
+                coordsJson = """{"cx":0.5,"cy":0.5,"radius":0.2}""", scanIndex = 1),
+        ))
+        val savedFolder = repository.observeFolder(result.folderId).first()!!
+        val saved = repository.observeHotspots(result.folderId).first()
+        assertEquals(listOf("Ensimmäinen", "Toinen"), saved.map { it.label })
+        assertTrue(saved.all { it.folderId == result.folderId && it.id > 0 })
+        try {
+            repository.saveVsdPage(savedFolder.copy(folder = savedFolder.folder.copy(title = "Ei tallennu")),
+                listOf(saved[0].copy(label = "Ei tallennu"), saved[1].copy(targetId = 999999)))
+            fail("Virheellinen kohdekansio hyväksyttiin.")
+        } catch (_: IllegalArgumentException) {
+            assertEquals(savedFolder, repository.observeFolder(result.folderId).first())
+            assertEquals(saved, repository.observeHotspots(result.folderId).first())
+        }
+        repository.reorderHotspots(result.folderId, saved.reversed().map { it.id })
+        val reordered = repository.observeHotspots(result.folderId).first()
+        assertEquals(saved.reversed().map { it.id }, reordered.map { it.id })
+        val deletion = repository.saveVsdPage(savedFolder, reordered.mapIndexed { i, row ->
+            if (i == 0) row.copy(label = "Muokattu ennen poistoa", isDeleted = true) else row
+        }).deletion
+        assertEquals(1, repository.observeHotspots(result.folderId).first().size)
+        repository.restore(deletion)
+        assertEquals(2, repository.observeHotspots(result.folderId).first().size)
+        assertEquals("Muokattu ennen poistoa", repository.observeHotspots(result.folderId).first().first().label)
+    }
+
+    @Test
+    fun purgingVsdMediaPreservesEverySharedReference() = runBlocking {
+        val first = repository.insertFolder(folder(parent = 1).copy(pageType = "VSD", vsdBgPath = "images/shared-scene.jpg"))
+        val second = repository.insertFolder(folder(parent = 1).copy(pageType = "VSD", vsdBgPath = "images/shared-scene.jpg"))
+        repository.insertHotspot(hotspot(first).copy(audioPath = "audio/shared-hotspot.m4a"))
+        repository.insertHotspot(hotspot(first).copy(audioPath = "audio/unique-hotspot.m4a"))
+        repository.insertHotspot(hotspot(second).copy(audioPath = "audio/shared-hotspot.m4a"))
+        repository.softDeleteFolder(first)
+        assertEquals(setOf("audio/unique-hotspot.m4a"), repository.purgeDeleted())
+        repository.softDeleteFolder(second)
+        assertEquals(setOf("images/shared-scene.jpg", "audio/shared-hotspot.m4a"), repository.purgeDeleted())
+    }
+
+    @Test
     fun editBatchSavesNewOwnersAndRollsBackEveryChangeOnInvalidCard() = runBlocking {
         repository.initialize()
         val original = repository.observeCard(6).first()!!

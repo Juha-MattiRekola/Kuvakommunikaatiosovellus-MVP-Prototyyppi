@@ -13,8 +13,11 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordForms
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordFormsParser
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.FinnishSyllabifier
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.audio.AudioFeedback
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.audio.asFeedbackCard
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.InputPolicy
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.TouchInputGuard
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.ScanController
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.VsdHotspotEntity
 import java.io.IOException
 import java.util.logging.Level
 import java.util.logging.Logger
@@ -42,8 +45,78 @@ class UsageViewModel(
     val uiState = mutableState.asStateFlow()
     private val folderId = MutableStateFlow(StarterVocabulary.ROOT_ID)
     private var enlargement: Job? = null
+    val scanController = ScanController(viewModelScope, ::activateScanTarget)
+    private var usageVisible = false
+    private var scanBlocked = false
+
+    fun setUsageVisible(visible: Boolean) {
+        usageVisible = visible
+        refreshScan()
+        if (!visible) resetInput()
+    }
+
+    fun setScanBlocked(blocked: Boolean) {
+        scanBlocked = blocked
+        resetInput()
+        refreshScan()
+    }
+
+    fun showCategories(show: Boolean) = mutableState.update { it.copy(categoriesVisible = show) }
+
+    private fun refreshScan() {
+        val s = uiState.value
+        val targets = buildList {
+            if (s.isReady) {
+                if (s.categoriesVisible) {
+                    addAll(s.allFolders.map { "category:${it.folder.id}" })
+                    add("closeCategories")
+                } else {
+                    if (s.currentFolder?.folder?.pageType == "VSD") addAll(s.hotspots.map { "hotspot:${it.id}" })
+                    addAll(s.folders.map { "folder:${it.folder.id}" })
+                    addAll(s.cards.map { "card:${it.card.id}" })
+                    if (s.canGoBack) add("back")
+                    if (s.settings.scanIncludeNavigation) {
+                        add("home"); add("categories")
+                        addAll(s.coreWords.take(5).map { "core:${it.card.id}" })
+                        if (s.settings.showMessageBar) {
+                            if (s.messageBarCards.isNotEmpty()) addAll(listOf("sentence", "removeLast", "clearMessage"))
+                            add("flipMessage")
+                        }
+                    }
+                }
+            }
+        }
+        scanController.configure(s.currentFolderId to s.categoriesVisible, targets,
+            usageVisible && !scanBlocked && s.settings.scanModeEnabled && s.isReady,
+            s.settings.scanMethod, s.settings.scanIntervalMs)
+    }
+
+    private fun activateScanTarget(key: String) {
+        val s = uiState.value
+        when (key.substringBefore(':')) {
+            "folder" -> s.folders.firstOrNull { "folder:${it.folder.id}" == key }?.let(::accessibleFolder)
+            "card" -> s.cards.firstOrNull { "card:${it.card.id}" == key }?.let(::accessibleCard)
+            "core" -> s.coreWords.firstOrNull { "core:${it.card.id}" == key }?.let(::accessibleCard)
+            "hotspot" -> s.hotspots.firstOrNull { "hotspot:${it.id}" == key }?.let(::accessibleHotspot)
+            "category" -> s.allFolders.firstOrNull { "category:${it.folder.id}" == key }?.let {
+                if (accessibleFolder(it)) showCategories(false)
+            }
+            "home" -> goHome()
+            "back" -> goBack()
+            "categories" -> showCategories(true)
+            "closeCategories" -> showCategories(false)
+            "sentence" -> speakSentence()
+            "removeLast" -> removeLastMessageCard()
+            "clearMessage" -> clearMessageBar()
+            "flipMessage" -> flipMessageBar()
+        }
+    }
 
     init {
+        viewModelScope.launch { uiState.collect { refreshScan() } }
+        viewModelScope.launch {
+            scanController.state.collect { scan -> mutableState.update { it.copy(scanKey = scan.currentKey) } }
+        }
         viewModelScope.launch {
             try {
                 repository.initialize()
@@ -62,13 +135,17 @@ class UsageViewModel(
                         repository.observeFolder(id),
                         repository.observeChildren(id),
                         repository.observeFolderCards(id),
-                    ) { folder, folders, cards -> Triple(folder, folders, cards) }
+                        repository.observeHotspots(id),
+                    ) { folder, folders, cards, hotspots ->
+                        UsageUiState(currentFolder = folder, folders = folders, cards = cards, hotspots = hotspots)
+                    }
                         .catch { report("Kansion lataaminen epäonnistui.", it) }
-                        .collect { (folder, folders, cards) ->
+                        .collect { content ->
+                            val folder = content.currentFolder
                             mutableState.update {
                                 it.copy(
                                     isLoading = false, currentFolder = folder,
-                                    folders = folders, cards = cards,
+                                    folders = content.folders, cards = content.cards, hotspots = content.hotspots,
                                     errorMessage = if (folder == null) "Kansiota ei löydy." else it.errorMessage,
                                 )
                             }
@@ -115,6 +192,16 @@ class UsageViewModel(
     fun releaseCard(pointerId: Long, card: CardWithImages, held: Boolean = false) =
         activate(pointerId, held) { selectCard(card) }
 
+    fun releaseHotspot(pointerId: Long, hotspot: VsdHotspotEntity, held: Boolean = false) =
+        activate(pointerId, held) {
+            val active = uiState.value.hotspots.firstOrNull { it.id == hotspot.id } ?: return@activate
+            active.targetId?.let { openFolder(it) }
+            selectCard(CardWithImages(active.asFeedbackCard(), emptyList()),
+                addToMessage = active.targetId == null && active.label.isNotBlank())
+        }
+
+    fun accessibleHotspot(hotspot: VsdHotspotEntity) = accessible { releaseHotspot(it, hotspot) }
+
     fun releaseWordForm(pointerId: Long, form: String, held: Boolean = false) = activate(pointerId, held) {
         val source = uiState.value.supportedCard
         if (source != null && form in uiState.value.wordForms.inflections) {
@@ -153,7 +240,7 @@ class UsageViewModel(
         return true
     }
 
-    private suspend fun selectCard(card: CardWithImages, preserveForms: Boolean = false) {
+    private suspend fun selectCard(card: CardWithImages, preserveForms: Boolean = false, addToMessage: Boolean = true) {
         val settings = uiState.value.settings
         val forms = try {
             val parsed = wordFormsParser.parse(card.card.wordForms)
@@ -166,7 +253,7 @@ class UsageViewModel(
         }
         mutableState.update {
             it.copy(
-                messageBarCards = if (settings.showMessageBar) it.messageBarCards + card else it.messageBarCards,
+                messageBarCards = if (settings.showMessageBar && addToMessage) it.messageBarCards + card else it.messageBarCards,
                 supportedCard = if (preserveForms) it.supportedCard else card,
                 wordForms = if (preserveForms) it.wordForms else forms,
             )
@@ -210,7 +297,7 @@ class UsageViewModel(
         if (id == uiState.value.currentFolderId) return
         mutableState.update {
             it.copy(currentFolderId = id, folderBackStack = history, isLoading = true,
-                currentFolder = null, folders = emptyList(), cards = emptyList(),
+                currentFolder = null, folders = emptyList(), cards = emptyList(), hotspots = emptyList(),
                 supportedCard = null, wordForms = WordForms(), enlargedCard = null)
         }
         folderId.value = id
@@ -241,12 +328,14 @@ class UsageViewModel(
         enlargement?.cancel()
         mutableState.update {
             it.copy(messageBarCards = emptyList(), isMessageFlipped = false,
-                supportedCard = null, wordForms = WordForms(), enlargedCard = null, errorMessage = null)
+                supportedCard = null, wordForms = WordForms(), enlargedCard = null, errorMessage = null,
+                categoriesVisible = false)
         }
         goHome()
     }
 
     override fun onCleared() {
+        scanController.pause()
         inputGuard.reset()
     }
 }

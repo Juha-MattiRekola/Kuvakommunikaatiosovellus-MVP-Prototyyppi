@@ -5,6 +5,7 @@ enum class EnlargeSpeed { SLOW, MEDIUM, FAST, OFF }
 enum class WordSupportMode { OFF, SYLLABLES, INFLECTIONS }
 enum class EditProtectionType { NONE, PIN, MATH, SWIPE }
 enum class KeepScreenOnMode { OFF, ALWAYS, DURATION, UNTIL_TIME }
+enum class ScanMethod { AUTOMATIC, MANUAL }
 
 data class AppSettings(
     val portraitColumns: Int = 3,
@@ -30,6 +31,9 @@ data class AppSettings(
     val keepScreenOnUntilMinute: Int = 0,
     val scanModeEnabled: Boolean = false,
     val scanIntervalMs: Long = 2000L,
+    val scanMethod: ScanMethod = ScanMethod.AUTOMATIC,
+    val scanIncludeNavigation: Boolean = true,
+    val scanShowManualControls: Boolean = true,
 ) {
     init {
         require(portraitColumns > 0 && landscapeColumns > 0) { "Sarakkeita on oltava vähintään yksi." }

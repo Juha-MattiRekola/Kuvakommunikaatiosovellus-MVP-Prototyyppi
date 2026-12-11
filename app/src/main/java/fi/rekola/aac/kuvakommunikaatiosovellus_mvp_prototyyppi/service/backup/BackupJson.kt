@@ -5,6 +5,7 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.Starte
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.BackupContents
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordFormsParser
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdGeometry
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -108,10 +109,9 @@ internal object BackupJson {
         }
         data.hotspots.forEach {
             require(!it.isDeleted && it.folderId in folders && (it.targetId == null || it.targetId in folders))
-            val coords = it.coordsJson.trim()
-            require(coords.startsWith("[") || coords.startsWith("{")) { "Alueen sijaintitiedot ovat virheelliset." }
-            val parsed = parse(coords)
-            require(parsed is JSONArray || parsed is JSONObject) { "Alueen sijaintitiedot ovat virheelliset." }
+            parse(it.coordsJson)
+            VsdGeometry.decode(it.shapeType, it.coordsJson)
+            require(it.scanIndex >= 0) { "Skannausjärjestys on virheellinen." }
         }
 
         return data.copy(folders = data.parentFirstFolders())
@@ -130,6 +130,8 @@ internal object BackupJson {
         "keepScreenOnMinutes" to s.keepScreenOnMinutes, "keepScreenOnUntilHour" to s.keepScreenOnUntilHour,
         "keepScreenOnUntilMinute" to s.keepScreenOnUntilMinute, "scanModeEnabled" to s.scanModeEnabled,
         "scanIntervalMs" to s.scanIntervalMs,
+        "scanMethod" to s.scanMethod.name, "scanIncludeNavigation" to s.scanIncludeNavigation,
+        "scanShowManualControls" to s.scanShowManualControls,
     ).toString()
 
     fun decodeSettings(text: String): AppSettings = parseObject(text).run {
@@ -146,6 +148,9 @@ internal object BackupJson {
             keepScreenOnMode = enumValueOf(string("keepScreenOnMode")), keepScreenOnMinutes = int("keepScreenOnMinutes"),
             keepScreenOnUntilHour = int("keepScreenOnUntilHour"), keepScreenOnUntilMinute = int("keepScreenOnUntilMinute"),
             scanModeEnabled = bool("scanModeEnabled"), scanIntervalMs = long("scanIntervalMs"),
+            scanMethod = if (has("scanMethod")) enumValueOf(string("scanMethod")) else ScanMethod.AUTOMATIC,
+            scanIncludeNavigation = if (has("scanIncludeNavigation")) bool("scanIncludeNavigation") else true,
+            scanShowManualControls = if (has("scanShowManualControls")) bool("scanShowManualControls") else true,
         ).also {
             require(it.portraitColumns in 1..5 && it.landscapeColumns in 2..8 &&
                 it.minPressDurationMs in 0..1500 && it.doubleTapBlockMs in 0..4000 &&

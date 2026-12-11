@@ -23,6 +23,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -33,6 +34,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.zIndex
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.NavBarPosition
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.EnlargeSpeed
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.WordSupportMode
@@ -40,6 +43,9 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.FolderWithImages
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.*
 import kotlinx.coroutines.launch
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.ScanMethod
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.ScanCommand
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.vsd.VsdUsageView
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,7 +55,8 @@ fun UsageScreen(
     onRequestEdit: () -> Unit,
     onEditSwipe: () -> Unit = onRequestEdit,
 ) {
-    var categories by remember { mutableStateOf(false) }
+    val categories = state.categoriesVisible
+    val scanning = state.settings.scanModeEnabled && state.isReady
     val context = LocalContext.current
     var lastExitPress by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(state.currentFolderId, categories) { lastExitPress = null }
@@ -72,15 +79,16 @@ fun UsageScreen(
         onDispose { viewModel.resetInput() }
     }
     Surface(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().threeFingerSwipe(onEditSwipe)) {
+      Box(Modifier.fillMaxSize().threeFingerSwipe(onEditSwipe)) {
+        Column(Modifier.fillMaxSize()) {
             if (!landscape || !state.settings.showMessageBar) Row(
                 Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(state.currentFolder?.folder?.title ?: "Kuvaviestit",
                     Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.titleMedium)
-                AacIconButton("Avaa aikuisen lukitus", Icons.Default.Lock, onClick = onRequestEdit)
+                if (!scanning) AacIconButton("Avaa aikuisen lukitus", Icons.Default.Lock, onClick = onRequestEdit)
             }
-            if (state.settings.showMessageBar) MessageBar(state, viewModel, onRequestEdit.takeIf { landscape })
+            if (state.settings.showMessageBar) MessageBar(state, viewModel, onRequestEdit.takeIf { landscape && !scanning })
             val notice = state.errorMessage ?: state.audioState.errorMessage
                 ?: if (state.audioState.isTtsReady && !state.audioState.finnishVoiceAvailable)
                     "Suomenkielinen puheääni puuttuu. Asenna se laitteen asetuksista." else null
@@ -90,13 +98,15 @@ fun UsageScreen(
                 style = MaterialTheme.typography.bodySmall,
             )
             if (state.settings.navBarPosition == NavBarPosition.TOP)
-                NavigationBar(state, viewModel, false) { categories = true }
+                NavigationBar(state, viewModel, false) { viewModel.showCategories(true) }
             Row(Modifier.weight(1f)) {
                 if (state.settings.navBarPosition == NavBarPosition.LEFT)
-                    NavigationBar(state, viewModel, true) { categories = true }
+                    NavigationBar(state, viewModel, true) { viewModel.showCategories(true) }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     Column(Modifier.fillMaxSize()) {
-                        CommunicationGrid(state, viewModel, landscape, Modifier.weight(1f))
+                        if (state.currentFolder?.folder?.pageType == "VSD")
+                            VsdUsageView(state, viewModel, Modifier.weight(1f).fillMaxWidth())
+                        else CommunicationGrid(state, viewModel, landscape, Modifier.weight(1f))
                         if (state.settings.wordSupportMode == WordSupportMode.INFLECTIONS &&
                             state.supportedCard != null && state.wordForms.inflections.isNotEmpty()
                         ) {
@@ -130,24 +140,68 @@ fun UsageScreen(
                     }
                 }
                 if (state.settings.navBarPosition == NavBarPosition.RIGHT)
-                    NavigationBar(state, viewModel, true) { categories = true }
+                    NavigationBar(state, viewModel, true) { viewModel.showCategories(true) }
             }
             if (state.settings.navBarPosition == NavBarPosition.BOTTOM)
-                NavigationBar(state, viewModel, false) { categories = true }
+                NavigationBar(state, viewModel, false) { viewModel.showCategories(true) }
+            if (scanning && state.settings.scanMethod == ScanMethod.MANUAL && state.settings.scanShowManualControls)
+                Spacer(Modifier.height(72.dp))
         }
+        if (scanning && !categories) {
+            ScanTouchLayer(viewModel, state.settings.scanMethod == ScanMethod.AUTOMATIC, Modifier.matchParentSize())
+            Row(Modifier.align(Alignment.TopEnd).zIndex(2f)) {
+                Surface { AacIconButton("Avaa aikuisen lukitus", Icons.Default.Lock, onClick = onRequestEdit) }
+            }
+            if (state.settings.scanMethod == ScanMethod.MANUAL && state.settings.scanShowManualControls)
+                ScanManualControls(viewModel, Modifier.align(Alignment.BottomCenter).zIndex(2f))
+        }
+        if (scanning && categories) Surface(Modifier.matchParentSize().zIndex(3f)) {
+            CategoryPicker(state, viewModel, onRequestEdit, Modifier.fillMaxSize())
+        }
+      }
     }
-    if (categories) ModalBottomSheet(onDismissRequest = { categories = false }) {
+    if (categories && !scanning) ModalBottomSheet(onDismissRequest = { viewModel.showCategories(false) }) {
+        CategoryPicker(state, viewModel, onRequestEdit, Modifier.fillMaxWidth().weight(1f, fill = false))
+    }
+}
+
+@Composable
+private fun CategoryPicker(state: UsageUiState, viewModel: UsageViewModel, onRequestEdit: () -> Unit, modifier: Modifier) {
+    val scanning = state.settings.scanModeEnabled
+    Box(modifier.heightIn(min = 200.dp)) {
+       Column(Modifier.fillMaxSize()) {
         Text("Valitse kansio", Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
+        TextButton({ viewModel.showCategories(false) },
+            Modifier.heightIn(min = 48.dp).scanHighlight(state.scanKey == "closeCategories")) { Text("Sulje kansiovalinta") }
+        val categoryScroll = rememberLazyGridState()
+        LaunchedEffect(state.scanKey, state.allFolders) {
+            val index = state.allFolders.indexOfFirst { "category:${it.folder.id}" == state.scanKey }
+            if (index >= 0 && categoryScroll.layoutInfo.visibleItemsInfo.none { it.index == index })
+                categoryScroll.animateScrollToItem(index)
+        }
         LazyVerticalGrid(
             columns = GridCells.Adaptive(128.dp), modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+            state = categoryScroll,
             contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(state.allFolders, key = { it.folder.id }) { folder ->
-                FolderTile(folder, folderActivation(viewModel, folder) { categories = false },
-                    state.settings.minPressDurationMs, Modifier.height(190.dp))
+                FolderTile(folder, folderActivation(viewModel, folder) { viewModel.showCategories(false) },
+                    state.settings.minPressDurationMs,
+                    Modifier.height(190.dp).scanHighlight(state.scanKey == "category:${folder.folder.id}"))
             }
         }
+        if (scanning && state.settings.scanMethod == ScanMethod.MANUAL && state.settings.scanShowManualControls)
+            Spacer(Modifier.height(72.dp))
+       }
+       if (scanning) {
+           ScanTouchLayer(viewModel, state.settings.scanMethod == ScanMethod.AUTOMATIC, Modifier.matchParentSize())
+           Row(Modifier.align(Alignment.TopEnd).zIndex(2f)) {
+               Surface { AacIconButton("Avaa aikuisen lukitus", Icons.Default.Lock, onClick = onRequestEdit) }
+           }
+           if (state.settings.scanMethod == ScanMethod.MANUAL && state.settings.scanShowManualControls)
+               ScanManualControls(viewModel, Modifier.align(Alignment.BottomCenter))
+      }
     }
 }
 
@@ -186,11 +240,11 @@ private fun WordFormsRow(state: UsageUiState, vm: UsageViewModel) {
     }
 }
 
-private fun cardActivation(vm: UsageViewModel, card: CardWithImages) =
+internal fun cardActivation(vm: UsageViewModel, card: CardWithImages) =
     AacActivation(vm::beginPress, vm::cancelPress, { vm.releaseCard(it, card) }, { vm.accessibleCard(card) },
         { vm.releaseCard(it, card, held = true) })
 
-private fun folderActivation(vm: UsageViewModel, folder: FolderWithImages, after: () -> Unit = {}) =
+internal fun folderActivation(vm: UsageViewModel, folder: FolderWithImages, after: () -> Unit = {}) =
     AacActivation(vm::beginPress, vm::cancelPress, {
         if (vm.releaseFolder(it, folder)) after()
     }, {
@@ -205,6 +259,11 @@ private fun CommunicationGrid(
 ) {
     key(state.currentFolderId, landscape) {
         val scroll = rememberLazyGridState()
+        val keys = state.folders.map { "folder:${it.folder.id}" } + state.cards.map { "card:${it.card.id}" }
+        LaunchedEffect(state.scanKey, keys) {
+            val index = keys.indexOf(state.scanKey)
+            if (index >= 0 && scroll.layoutInfo.visibleItemsInfo.none { it.index == index }) scroll.animateScrollToItem(index)
+        }
         val scope = rememberCoroutineScope()
         BoxWithConstraints(modifier.fillMaxWidth()) {
             val requestedColumns = if (landscape) state.settings.landscapeColumns else state.settings.portraitColumns
@@ -231,13 +290,15 @@ private fun CommunicationGrid(
                 val content: LazyGridScope.() -> Unit = {
                     items(state.folders, key = { "folder:${it.folder.id}" }) { folder ->
                         FolderTile(folder, folderActivation(vm, folder), state.settings.minPressDurationMs,
-                            if (landscape) Modifier.width(width).fillMaxHeight()
+                            (if (landscape) Modifier.width(width).fillMaxHeight()
                             else Modifier.fillMaxWidth().heightIn(min = 144.dp).aspectRatio(.72f))
+                                .scanHighlight(state.scanKey == "folder:${folder.folder.id}"))
                     }
                     items(state.cards, key = { "card:${it.card.id}" }) { card ->
                         PictureCardTile(card, cardActivation(vm, card), state.settings.minPressDurationMs,
-                            if (landscape) Modifier.width(width).fillMaxHeight()
+                            (if (landscape) Modifier.width(width).fillMaxHeight()
                             else Modifier.fillMaxWidth().heightIn(min = 144.dp).aspectRatio(.72f))
+                                .scanHighlight(state.scanKey == "card:${card.card.id}"))
                     }
                 }
                 if (landscape) Row(Modifier.weight(1f).fillMaxWidth()) {
@@ -263,7 +324,7 @@ private fun CommunicationGrid(
             }
             if (state.canGoBack) FloatingActionButton(
                 onClick = vm::goBack,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(
+                modifier = Modifier.align(Alignment.BottomEnd).scanHighlight(state.scanKey == "back").padding(
                     end = if (landscape && state.settings.showGridScrollArrows) 60.dp else 12.dp,
                     bottom = if (!landscape && state.settings.showGridScrollArrows) 68.dp else 12.dp,
                 ),
@@ -280,8 +341,11 @@ private fun NavigationBar(state: UsageUiState, vm: UsageViewModel, vertical: Boo
             val columns = ((maxWidth.value - 8) / 88).toInt().coerceIn(1, 7)
             val entryWidth = if (vertical) 104.dp else (maxWidth - 17.dp - 8.dp * (columns - 1)) / columns
             val entries: @Composable () -> Unit = {
+                if (state.canGoBack && state.currentFolder?.folder?.pageType == "VSD")
+                    FilledTonalButton(vm::goBack,
+                        Modifier.width(entryWidth).heightIn(min = 48.dp).scanHighlight(state.scanKey == "back")) { Text("Takaisin") }
                 FilledTonalButton(onClick = vm::goHome,
-                    modifier = Modifier.width(entryWidth).heightIn(min = 48.dp),
+                    modifier = Modifier.width(entryWidth).heightIn(min = 48.dp).scanHighlight(state.scanKey == "home"),
                     contentPadding = PaddingValues(4.dp)) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Default.Home, null)
@@ -289,7 +353,7 @@ private fun NavigationBar(state: UsageUiState, vm: UsageViewModel, vertical: Boo
                     }
                 }
                 FilledTonalButton(onClick = categories,
-                    modifier = Modifier.width(entryWidth).heightIn(min = 48.dp),
+                    modifier = Modifier.width(entryWidth).heightIn(min = 48.dp).scanHighlight(state.scanKey == "categories"),
                     contentPadding = PaddingValues(4.dp)) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Default.Category, null)
@@ -298,8 +362,10 @@ private fun NavigationBar(state: UsageUiState, vm: UsageViewModel, vertical: Boo
                 }
                 state.coreWords.take(5).forEach { card ->
                     PictureCardTile(card, cardActivation(vm, card), state.settings.minPressDurationMs,
-                        Modifier.width(entryWidth).height(if (landscape) 92.dp else 112.dp), compact = true)
+                        Modifier.width(entryWidth).height(if (landscape) 92.dp else 112.dp)
+                            .scanHighlight(state.scanKey == "core:${card.card.id}"), compact = true)
                 }
+
             }
             if (vertical) {
                 val scroll = rememberScrollState()
@@ -325,22 +391,50 @@ private fun NavigationBar(state: UsageUiState, vm: UsageViewModel, vertical: Boo
     }
 }
 
-private fun Modifier.threeFingerSwipe(onSwipe: () -> Unit): Modifier = this.pointerInput(onSwipe) {
-    awaitEachGesture {
-        awaitFirstDown(requireUnconsumed = false)
-        var start: Float? = null
-        var recognized = false
-        do {
-            val event = awaitPointerEvent()
-            val pressed = event.changes.filter { it.pressed }
-            if (pressed.size >= 3 && !recognized) {
-                val y = pressed.map { it.position.y }.average().toFloat()
-                if (start == null) start = y
-                if (y - start > 80.dp.toPx()) {
-                    recognized = true
-                    onSwipe()
+@Composable
+private fun ScanTouchLayer(vm: UsageViewModel, automatic: Boolean, modifier: Modifier) {
+    Box(modifier.pointerInput(automatic) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            down.consume()
+            if (automatic) vm.scanController.command(ScanCommand.SELECT)
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                event.changes.forEach { it.consume() }
+            } while (event.changes.any { it.pressed })
+        }
+    })
+}
+
+@Composable
+private fun ScanManualControls(vm: UsageViewModel, modifier: Modifier) {
+    Surface(modifier.fillMaxWidth(), tonalElevation = 4.dp) {
+        Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button({ vm.scanController.command(ScanCommand.NEXT) }, Modifier.weight(1f).heightIn(min = 56.dp)) { Text("Seuraava") }
+            Button({ vm.scanController.command(ScanCommand.SELECT) }, Modifier.weight(1f).heightIn(min = 56.dp)) { Text("Valitse") }
+        }
+    }
+}
+
+private fun Modifier.threeFingerSwipe(onSwipe: () -> Unit): Modifier = composed {
+    val currentSwipe by rememberUpdatedState(onSwipe)
+    this.pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            var start: Float? = null
+            var recognized = false
+            do {
+                val event = awaitPointerEvent()
+                val pressed = event.changes.filter { it.pressed }
+                if (pressed.size >= 3 && !recognized) {
+                    val y = pressed.map { it.position.y }.average().toFloat()
+                    if (start == null) start = y
+                    if (y - start > 80.dp.toPx()) {
+                        recognized = true
+                        currentSwipe()
+                    }
                 }
-            }
-        } while (event.changes.any { it.pressed })
+            } while (event.changes.any { it.pressed })
+        }
     }
 }

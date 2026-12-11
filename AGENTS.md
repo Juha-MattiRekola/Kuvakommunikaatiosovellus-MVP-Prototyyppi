@@ -28,7 +28,7 @@ Lue aina arkkitehtuuri-, tietomalli- ja saavutettavuusvaatimukset tiedostosta `.
 
 ## Vaihe 5: asetukset, vakaus ja varmuuskopiot
 - Asetukset avataan muokkaustilan yläpalkista. Paluu asetuksista ei lukitse istuntoa eikä tyhjennä poistojen kumoamispinoa. Onnistunut varmuuskopion palautus tyhjentää vanhan sisällön valinnat ja kumoamispinon sekä palaa aloituskansioon.
-- Asetukset tallentuvat Preferences DataStoreen. PIN vaihdetaan erillisellä tallennuksella, ja siinä on oltava neljä numeroa. Kytkinskannauksen asetuksia ei näytetä ennen vaihetta 6.
+- Asetukset tallentuvat Preferences DataStoreen. PIN vaihdetaan erillisellä tallennuksella, ja siinä on oltava neljä numeroa.
 - Lepotilan eston aikajakso lasketaan viimeisimmästä käyttäjän toiminnasta. Kellonaikaraja koskee jokaista päivää erikseen: rajan jälkeen esto on pois päältä, ja seuraavan vuorokauden alussa se on jälleen voimassa rajaan asti. Keskiyön raja tarkoittaa, ettei estoa ole.
 - Käyttötilan aloitussivulta poistutaan kahdella järjestelmän Takaisin-painalluksella enintään kahden sekunnin välein. Kansioiden sisäinen paluunavigointi säilyy ennallaan.
 - SAF-vienti ja -palautus käyttävät ZIP-tiedostoa ilman omaa pilvipalvelinta. Google Drive on käytettävissä, jos laitteessa on sitä tukeva tiedostopalvelu. Käyttäjä voi valita myös laitteen tallennustilan.
@@ -44,3 +44,13 @@ Lue aina arkkitehtuuri-, tietomalli- ja saavutettavuusvaatimukset tiedostosta `.
 - Tavutus käyttää ensisijaisesti `word_forms`-tavuja, muuten `FinnishSyllabifier`-sääntöjä. Sääntöpohjainen tavutus ei tunnista kaikkia yhdyssanarajoja tai vierasnimiä; ne voi korjata eksplisiittisellä tavutuksella.
 - Tavutuspuheessa normaalia korttiääntä (myös rajattua omaa äänitettä) tai kansion TTS-nimeä seuraa 400 ms tauko. Tavut puhutaan erillisinä TTS-jaksoina, välissä 210 ms hiljaisuus ja sanojen välissä 320 ms. Yhteensä alle kaksitavuista ilmausta ei toisteta uudelleen.
 - Uusi äänikomento keskeyttää ja siivoaa koko edellisen toiston ennen aloittamista. Viestipalkin lause ja asetusten ääniesikatselu pysyvät normaalina puheena.
+
+## Vaihe 6: tilannekuvasivut ja skannaus
+- VSD käyttää nykyistä skeemaversiota 1. Uudet muotonimet ovat `RECTANGLE`, `CIRCLE` ja `FREEFORM`; vanhat `RECT` ja `POLYGON` sekä koordinaattitaulukot luetaan edelleen.
+- `VsdGeometry` käyttää taustakuvan ContentScale.Fit-piirtoaluetta. Suorakulmion JSON on `{"x":0.1,"y":0.2,"width":0.3,"height":0.4}`, ympyrän `{"cx":0.5,"cy":0.5,"radius":0.2}` ja vapaan alueen `{"points":[[0.1,0.1],[0.9,0.1],[0.5,0.8]]}`. Koordinaatit ovat suhteellisia; ympyrän säde suhteutetaan kuvan lyhyempään sivuun.
+- VSD-editorin tausta, kansikuvat ja kaikki alueet ovat yksi luonnos. Takaisin tallentaa erän yhdessä Room-transaktiossa. Peruuta hylkää erän ja poistaa vain sen uudet, viittaamattomat mediat. Alueiden poistot voi kumota sekä luonnoksessa että tallentamisen jälkeen muokkausistunnossa.
+- VSD-editorin hybridipainike tallentaa ensin ja avaa sivun tavallisen sisältöeditorin korttien ja alikansioiden lisäämistä varten. Taustakuvan vaihto säilyttää alueiden suhteelliset sijainnit.
+- Skannauksen kohteilla on vakaat tunnisteet. Näkymän vaihto nollaa indeksin; tavallinen tilapäivitys ei käynnistä ajastinta uudelleen. Skannaus pysähtyy käyttötilan piiloutuessa, sovelluksen siirtyessä taustalle ja lukitusdialogin ajaksi.
+- Automaattinen valinta: näyttökosketus, Enter, välilyönti, DPAD-keskipainike tai äänenvoimakkuus ylös. Manuaalinen Seuraava: välilyönti, Tab, nuoli oikealle/alas tai äänenvoimakkuus alas; Valitse: Enter, DPAD-keskipainike tai äänenvoimakkuus ylös. Pitkän näppäinpainalluksen toistoa ei käsitellä uutena valintana.
+- Skannaustilan kansiovalinta pysyy aktiviteetin ikkunassa, jotta laitteistokytkimet toimivat myös siinä. Lukko ja kolmen sormen ele ovat käytettävissä kosketuskerroksesta huolimatta.
+- ZIP-arkiston versio säilyy 1:nä. Uudet skannausasetukset puuttuvasta vanhasta arkistosta saavat oletusarvot; VSD-taustojen `icon:`-tunnisteet säilyvät ilman mediatiedostoa. Taustakuvat ja alueiden äänitteet viedään ja palautetaan muiden medioiden tavoin.

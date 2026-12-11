@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface VsdHotspotDao {
+    @Query("UPDATE vsd_hotspot SET scan_index = :index WHERE id = :id AND is_deleted = 0")
+    suspend fun updateScanIndex(id: Long, index: Int): Int
     @Query("SELECT * FROM vsd_hotspot WHERE is_deleted = 0")
     suspend fun exportActive(): List<VsdHotspotEntity>
 

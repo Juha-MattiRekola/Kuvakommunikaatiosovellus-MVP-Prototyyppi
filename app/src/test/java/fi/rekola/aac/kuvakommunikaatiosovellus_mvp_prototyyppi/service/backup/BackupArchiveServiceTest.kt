@@ -5,6 +5,9 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.media.MediaStorageManager
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdGeometry
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdHotspotCoords
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdPoint
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -51,6 +54,7 @@ class BackupArchiveServiceTest {
         editProtectionType = EditProtectionType.PIN, editPinCode = "4567",
         keepScreenOnMode = KeepScreenOnMode.UNTIL_TIME, keepScreenOnMinutes = 42,
         keepScreenOnUntilHour = 22, keepScreenOnUntilMinute = 17, scanModeEnabled = true, scanIntervalMs = 1234,
+        scanMethod = ScanMethod.MANUAL, scanIncludeNavigation = false, scanShowManualControls = false,
     )
 
     private class MemoryDatabase(var contents: BackupContents) : BackupRepository {
@@ -191,6 +195,46 @@ class BackupArchiveServiceTest {
             BackupJson.decodeSettings(json.toString())
             fail("Puuttuva asetus hyväksyttiin.")
         } catch (_: org.json.JSONException) { }
+    }
+
+    @Test fun olderSettingsUseNewScanDefaultsButRejectInvalidNewValues() {
+        val old = JSONObject(BackupJson.encodeSettings(expectedSettings)).apply {
+            remove("scanMethod"); remove("scanIncludeNavigation"); remove("scanShowManualControls")
+        }
+        assertEquals(expectedSettings.copy(scanMethod = ScanMethod.AUTOMATIC,
+            scanIncludeNavigation = true, scanShowManualControls = true), BackupJson.decodeSettings(old.toString()))
+        listOf("scanMethod" to "UNKNOWN", "scanIncludeNavigation" to "true",
+            "scanShowManualControls" to 1).forEach { (key, value) ->
+            try {
+                BackupJson.decodeSettings(JSONObject(old.toString()).put(key, value).toString())
+                fail("Virheellinen skannausasetus hyväksyttiin.")
+            } catch (_: IllegalArgumentException) { }
+        }
+    }
+
+    @Test fun allVsdShapesAndSymbolBackgroundRoundTrip() = runTest {
+        val fixture = Fixture(this)
+        fixture.populate()
+        val geometry = listOf(
+            VsdHotspotCoords.Rectangle(.1f, .2f, .3f, .4f),
+            VsdHotspotCoords.Circle(.5f, .5f, .2f),
+            VsdHotspotCoords.Freeform(listOf(VsdPoint(.1f, .1f), VsdPoint(.9f, .1f), VsdPoint(.5f, .8f))),
+        )
+        val original = contents.copy(
+            folders = contents.folders.map { if (it.id == 30L) it.copy(vsdBgPath = "icon:home") else it },
+            hotspots = geometry.mapIndexed { i, coords ->
+                contents.hotspots.single().copy(id = 10L + i, shapeType = coords.shapeType,
+                    coordsJson = VsdGeometry.encode(coords), scanIndex = i)
+            },
+        )
+        fixture.database.contents = original
+        val zip = fixture.export()
+        assertFalse(unzip(zip).keys.any { it.startsWith("icon:") })
+        fixture.service.restoreArchive(ByteArrayInputStream(zip))
+        val restored = fixture.database.contents
+        assertEquals("icon:home", restored.folders.first { it.id == 30L }.vsdBgPath)
+        assertEquals(original.hotspots.map { it.coordsJson }, restored.hotspots.map { it.coordsJson })
+        assertTrue(restored.hotspots.all { fixture.storage.resolve(it.audioPath!!).readText() == "sisältö:audio/hotspot.m4a" })
     }
 
     @Test fun malformedSettingsAndMediaReferencesAreRejectedWithoutChanges() = runTest {

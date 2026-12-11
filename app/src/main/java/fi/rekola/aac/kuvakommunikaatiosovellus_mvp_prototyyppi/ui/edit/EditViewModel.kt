@@ -16,6 +16,8 @@ import java.util.logging.Logger
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordFormsParser
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdGeometry
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdHotspotCoords
 
 class EditViewModel(
     private val repository: EditRepository,
@@ -29,8 +31,13 @@ class EditViewModel(
     private val undo = ArrayDeque<DeletionSnapshot>()
     private val draftMedia = linkedSetOf<String>()
     private val obsoleteMedia = linkedSetOf<String>()
+    private var nextHotspotId = -1L
 
     init {
+        viewModelScope.launch {
+            repository.observeActiveFolders().catch { report("Kansioiden lukeminen epäonnistui.", it) }
+                .collect { folders -> state.update { it.copy(allFolders = folders) } }
+        }
         viewModelScope.launch {
             repository.settings.catch { report("Asetusten lukeminen epäonnistui.", it) }
                 .collect { settings -> state.update { it.copy(settings = settings) } }
@@ -51,6 +58,10 @@ class EditViewModel(
         inputGuard.reset()
         state.update { it.copy(sessionUnlocked = true) }
         navigate(id, emptyList())
+        operation("Tilannekuvasivun avaaminen epäonnistui.") {
+            val row = repository.observeFolder(id).first()
+            if (row?.folder?.pageType == "VSD") loadFolderDraft(row)
+        }
     }
     fun lockSession() = state.update { it.copy(sessionUnlocked = false) }
 
@@ -76,7 +87,10 @@ class EditViewModel(
         }
     }
 
-    fun openFolder(id: Long) = activate { navigate(id, state.value.history + state.value.currentFolderId) }
+    fun openFolder(id: Long) = activate {
+        if (state.value.folders.firstOrNull { it.folder.id == id }?.folder?.pageType == "VSD") editFolder(id)
+        else navigate(id, state.value.history + state.value.currentFolderId)
+    }
     fun goBack() {
         if (state.value.canGoBack) navigate(state.value.history.lastOrNull()
             ?: state.value.currentFolder?.folder?.parentId ?: StarterVocabulary.ROOT_ID, state.value.history.dropLast(1))
@@ -115,7 +129,59 @@ class EditViewModel(
 
     fun editFolder(id: Long) = operation("Kansion avaaminen epäonnistui.") {
         val row = requireNotNull(repository.observeFolder(id).first()) { "Kansiota ei löydy." }
-        state.update { it.copy(drafts = listOf(ContentDraft(folder = row.folder, images = row.images)), draftIndex = 0) }
+        loadFolderDraft(row)
+    }
+    private suspend fun loadFolderDraft(row: FolderWithImages) {
+        val hotspots = if (row.folder.pageType == "VSD") repository.observeHotspots(row.folder.id).first() else emptyList()
+        state.update { it.copy(drafts = listOf(ContentDraft(folder = row.folder, images = row.images, hotspots = hotspots)),
+            draftIndex = 0, errorMessage = null) }
+    }
+    fun newVsdPage() {
+        newContent(true)
+        updateDraft { it.copy(folder = it.folder?.copy(pageType = "VSD")) }
+    }
+    fun setVsdBackground(path: String) {
+        trackMedia(listOf(path))
+        updateDraft { it.copy(folder = it.folder?.copy(vsdBgPath = path)) }
+    }
+    fun addHotspot(coords: VsdHotspotCoords): Long {
+        val id = nextHotspotId--
+        updateDraft { draft ->
+            draft.copy(hotspots = draft.hotspots + VsdHotspotEntity(
+                id = id, folderId = checkNotNull(draft.folder).id, label = "Uusi alue",
+                shapeType = coords.shapeType, coordsJson = VsdGeometry.encode(coords),
+                scanIndex = (draft.hotspots.filterNot { it.isDeleted }.maxOfOrNull { it.scanIndex } ?: -1) + 1,
+            ))
+        }
+        return id
+    }
+    fun updateHotspot(id: Long, transform: (VsdHotspotEntity) -> VsdHotspotEntity) = updateDraft { draft ->
+        draft.copy(hotspots = draft.hotspots.map { if (it.id == id) transform(it) else it })
+    }
+    fun recordHotspot(id: Long, path: String) {
+        trackMedia(listOf(path))
+        updateHotspot(id) { it.copy(audioPath = path) }
+    }
+    fun moveHotspot(id: Long, delta: Int) = updateDraft { draft ->
+        val active = draft.hotspots.filterNot { it.isDeleted }.sortedWith(compareBy({ it.scanIndex }, { it.id })).toMutableList()
+        val index = active.indexOfFirst { it.id == id }
+        if (index >= 0) {
+            val moved = active.removeAt(index)
+            active.add((index + delta).coerceIn(0, active.size), moved)
+        }
+        draft.copy(hotspots = active.mapIndexed { i, row -> row.copy(scanIndex = i) } + draft.hotspots.filter { it.isDeleted })
+    }
+    fun deleteHotspot(id: Long) = updateDraft { draft ->
+        draft.copy(hotspotUndo = draft.hotspotUndo + listOf(draft.hotspots),
+            hotspots = draft.hotspots.map { if (it.id == id) it.copy(isDeleted = true) else it })
+    }
+    fun undoHotspotDeletion() = updateDraft { draft ->
+        val snapshot = draft.hotspotUndo.lastOrNull()
+        if (snapshot == null) draft else {
+            val restoredIds = snapshot.filterNot { it.isDeleted }.map { it.id }.toSet()
+            val restored = draft.hotspots.map { if (it.id in restoredIds) it.copy(isDeleted = false) else it }
+            draft.copy(hotspots = restored, hotspotUndo = draft.hotspotUndo.dropLast(1))
+        }
     }
     fun editCards(ids: List<Long>) = operation("Kuvakortin avaaminen epäonnistui.") {
         val drafts = ids.map { id ->
@@ -202,20 +268,37 @@ class EditViewModel(
         }
     }
 
-    fun saveEditor(beforeSave: suspend () -> Unit = {}) = operation("Tallentaminen epäonnistui. Muutokset ovat edelleen auki.") {
+    fun saveEditor(beforeSave: suspend () -> Unit = {}) = saveDrafts(beforeSave, false)
+    fun saveAndOpenHybrid(beforeSave: suspend () -> Unit = {}) = saveDrafts(beforeSave, true)
+    private fun saveDrafts(beforeSave: suspend () -> Unit, openHybrid: Boolean) = operation("Tallentaminen epäonnistui. Muutokset ovat edelleen auki.") {
         beforeSave()
         require(state.value.pendingImages.isEmpty()) { "Valitse ensin, miten kuvat liitetään." }
         val drafts = state.value.drafts
         require(drafts.all { it.label.isNotBlank() }) { "Kirjoita jokaiselle kortille ja kansiolle nimi." }
         drafts.forEach { WordFormsParser.parse(it.card?.wordForms) }
-        obsoleteMedia += repository.saveContents(
-            drafts.mapNotNull { d -> d.card?.let { CardWithImages(it, d.images) } },
-            drafts.mapNotNull { d -> d.folder?.let { FolderWithImages(it, d.images) } },
-        )
+        val vsd = drafts.singleOrNull()?.takeIf { it.folder?.pageType == "VSD" }
+        val savedFolderId = if (vsd != null) {
+            val result = repository.saveVsdPage(FolderWithImages(checkNotNull(vsd.folder), vsd.images), vsd.hotspots)
+            obsoleteMedia += result.obsoletePaths
+            if (result.deletion.hotspotIds.isNotEmpty()) undo.addLast(result.deletion)
+            state.update { it.copy(undoCount = undo.size) }
+            result.folderId
+        } else {
+            obsoleteMedia += repository.saveContents(
+                drafts.mapNotNull { d -> d.card?.let { CardWithImages(it, d.images) } },
+                drafts.mapNotNull { d -> d.folder?.let { FolderWithImages(it, d.images) } },
+            )
+            null
+        }
         obsoleteMedia += draftMedia
         draftMedia.clear()
         state.update { it.copy(drafts = emptyList(), draftIndex = 0, pendingImages = emptyList()) }
         clearSelection()
+        if (openHybrid && savedFolderId != null) {
+            val history = if (state.value.currentFolderId == savedFolderId) state.value.history
+                else state.value.history + state.value.currentFolderId
+            navigate(savedFolderId, history)
+        }
     }
     fun cancelEditor(beforeCancel: suspend () -> Unit = {}) = operation("Keskeneräisen median poistaminen epäonnistui. Yritä uudelleen.") {
         beforeCancel()

@@ -14,6 +14,7 @@ import android.util.Log
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.AppSettings
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KansioEntity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvakorttiEntity
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.VsdHotspotEntity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.media.MediaStorageManager
 import java.io.File
 import java.io.IOException
@@ -41,6 +42,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+fun VsdHotspotEntity.asFeedbackCard() = KuvakorttiEntity(
+    id = -id, folderId = folderId, label = label, audioPath = audioPath,
+    bgColor = -1, borderColor = -16777216, textColor = -16777216,
+)
 
 data class AudioFeedbackState(
     val isTtsReady: Boolean = false,

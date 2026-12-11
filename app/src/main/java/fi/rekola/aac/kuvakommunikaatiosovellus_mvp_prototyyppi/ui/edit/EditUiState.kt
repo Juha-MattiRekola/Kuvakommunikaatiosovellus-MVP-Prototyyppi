@@ -11,6 +11,8 @@ data class ContentDraft(
     val images: List<KuvaresurssiEntity> = emptyList(),
     val audioDurationMs: Long = 0,
     val selectedImageIndex: Int = 0,
+    val hotspots: List<VsdHotspotEntity> = emptyList(),
+    val hotspotUndo: List<List<VsdHotspotEntity>> = emptyList(),
 ) {
     init { require((card == null) != (folder == null)) }
     val label: String get() = card?.label ?: checkNotNull(folder).title
@@ -33,6 +35,7 @@ data class EditUiState(
     val currentFolderId: Long = StarterVocabulary.ROOT_ID,
     val currentFolder: FolderWithImages? = null,
     val folders: List<FolderWithImages> = emptyList(),
+    val allFolders: List<FolderWithImages> = emptyList(),
     val cards: List<CardWithImages> = emptyList(),
     val history: List<Long> = emptyList(),
     val selectedFolders: Set<Long> = emptySet(),

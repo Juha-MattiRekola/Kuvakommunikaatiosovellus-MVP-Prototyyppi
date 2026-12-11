@@ -47,6 +47,10 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
         }
         Text(state.currentFolder?.folder?.title ?: "Ladataan kansiota", Modifier.padding(12.dp),
             style = MaterialTheme.typography.titleLarge)
+        if (state.currentFolder?.folder?.pageType == "VSD") EditButton(
+            "Muokkaa tilannekuvaa ja alueita", Icons.Default.Edit, !state.busy,
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        ) { vm.editFolder(state.currentFolderId) }
         Text("Avaa kansio painamalla. Muokkaa tuplapainalluksella. Valitse pitkällä painalluksella.",
             Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
         state.errorMessage?.let { message ->
@@ -142,6 +146,9 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
                 }
                 EditButton("Uusi alikansio", Icons.Default.Folder, modifier = Modifier.fillMaxWidth()) {
                     add = false; vm.newContent(true)
+                }
+                EditButton("Uusi tilannekuvasivu (VSD)", Icons.Default.Panorama, modifier = Modifier.fillMaxWidth()) {
+                    add = false; vm.newVsdPage()
                 }
             }
         },

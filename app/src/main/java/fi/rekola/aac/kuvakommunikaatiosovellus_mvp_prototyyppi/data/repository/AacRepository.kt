@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdGeometry
 
 /** Säilytä poistot muokkausistunnon pinossa ja palauta ne käänteisessä järjestyksessä. */
 data class DeletionSnapshot(
@@ -93,7 +95,7 @@ class AacRepository(
         cards.observeById(id).map { it?.copy(images = it.sortedImages) }
     }
 
-    fun observeHotspots(folderId: Long): Flow<List<VsdHotspotEntity>> =
+    override fun observeHotspots(folderId: Long): Flow<List<VsdHotspotEntity>> =
         seededFlow { hotspots.observeFolderHotspots(folderId) }
 
     fun observeFolderImages(folderId: Long): Flow<List<KuvaresurssiEntity>> =
@@ -142,6 +144,8 @@ class AacRepository(
     }
 
     suspend fun insertHotspot(hotspot: VsdHotspotEntity): Long = transaction {
+        VsdGeometry.decode(hotspot.shapeType, hotspot.coordsJson)
+        require(hotspot.scanIndex >= 0) { "Skannausjärjestys on virheellinen." }
         require(!hotspot.isDeleted) { "Uusi alue ei voi olla poistettu." }
         requireActiveFolder(hotspot.folderId)
         hotspot.targetId?.let { requireActiveFolder(it) }
@@ -149,6 +153,8 @@ class AacRepository(
     }
 
     suspend fun updateHotspot(hotspot: VsdHotspotEntity) = transaction {
+        VsdGeometry.decode(hotspot.shapeType, hotspot.coordsJson)
+        require(hotspot.scanIndex >= 0) { "Skannausjärjestys on virheellinen." }
         val previous = requireNotNull(hotspots.getById(hotspot.id)) { "Aluetta ei löydy." }
         require(previous.isDeleted == hotspot.isDeleted) { "Käytä poistamiseen ja palauttamiseen omia toimintoja." }
         requireActiveFolder(hotspot.folderId)
@@ -189,6 +195,7 @@ class AacRepository(
             folder.parentId?.let { parent ->
                 if (parent !in snapshot.folderIds) requireActiveFolder(parent)
             }
+
             check(folders.restore(id) == 1) { "Kansion palauttaminen epäonnistui." }
         }
         snapshot.cardIds.forEach { id ->
@@ -201,6 +208,47 @@ class AacRepository(
             requireActiveFolder(hotspot.folderId)
             check(hotspots.restore(id) == 1) { "Alueen palauttaminen epäonnistui." }
         }
+    }
+
+    suspend fun reorderHotspots(folderId: Long, ids: List<Long>) = transaction {
+        requireActiveFolder(folderId)
+        val active = hotspots.observeFolderHotspots(folderId).first().map { it.id }
+        require(ids.size == ids.distinct().size && ids.toSet() == active.toSet()) { "Alueiden järjestys on muuttunut." }
+        ids.forEachIndexed { index, id ->
+            check(hotspots.updateScanIndex(id, index) == 1) { "Alueen järjestäminen epäonnistui." }
+        }
+    }
+
+    override suspend fun saveVsdPage(folder: FolderWithImages, hotspots: List<VsdHotspotEntity>): VsdSaveResult = transaction {
+        require(folder.folder.pageType == "VSD" && !folder.folder.vsdBgPath.isNullOrBlank()) {
+            "Valitse tilannekuvasivun taustakuva."
+        }
+        val before = images.referencedMediaPaths().toSet()
+        val id = if (folder.folder.id == 0L) insertFolder(folder.folder) else folder.folder.id
+        val current = this.hotspots.observeFolderHotspots(id).first()
+        val existingIds = hotspots.filter { it.id > 0 }.map { it.id }
+        require(existingIds.distinct().size == existingIds.size) { "Sama alue on tallennuserässä useammin kuin kerran." }
+        require(hotspots.filter { it.id > 0 }.all { row -> current.any { it.id == row.id } }) { "Alueita on muutettu muualla." }
+        require(current.all { row -> hotspots.any { it.id == row.id } }) { "Alueita on muutettu muualla." }
+        saveContents(emptyList(), listOf(folder.copy(folder = folder.folder.copy(id = id))))
+        val deleted = mutableListOf<Long>()
+        hotspots.forEach { row ->
+            require(row.id <= 0 || row.folderId == id) { "Alue kuuluu toiseen kansioon." }
+            if (row.isDeleted) {
+                if (row.id > 0) {
+                    check(this.hotspots.update(row.copy(isDeleted = false)) == 1) { "Alueen tallentaminen epäonnistui." }
+                    deleted += softDeleteHotspot(row.id).hotspotIds
+                }
+            } else {
+                VsdGeometry.decode(row.shapeType, row.coordsJson)
+                require(row.label.isNotBlank()) { "Kirjoita aktiivisuuskentän tekstivastine." }
+                require(row.scanIndex >= 0) { "Skannausjärjestys on virheellinen." }
+                val saved = row.copy(id = row.id.coerceAtLeast(0), folderId = id)
+                if (saved.id == 0L) insertHotspot(saved) else updateHotspot(saved)
+            }
+        }
+        VsdSaveResult(id, (before - images.referencedMediaPaths().toSet()).filterNot { it.startsWith("icon:") }.toSet(),
+            DeletionSnapshot(hotspotIds = deleted))
     }
 
     suspend fun deleteFolder(id: Long): Set<String> = removingMedia {

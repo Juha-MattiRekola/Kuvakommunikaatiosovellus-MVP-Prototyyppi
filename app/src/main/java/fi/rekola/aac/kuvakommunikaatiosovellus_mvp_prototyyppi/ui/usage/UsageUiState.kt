@@ -2,12 +2,16 @@ package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.usage
 
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.AppSettings
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.StarterVocabulary
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.VsdHotspotEntity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.CardWithImages
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.FolderWithImages
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordForms
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.audio.AudioFeedbackState
 
 data class UsageUiState(
+    val hotspots: List<VsdHotspotEntity> = emptyList(),
+    val scanKey: String? = null,
+    val categoriesVisible: Boolean = false,
     val isLoading: Boolean = true,
     val currentFolderId: Long = StarterVocabulary.ROOT_ID,
     val currentFolder: FolderWithImages? = null,

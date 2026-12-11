@@ -2,6 +2,7 @@ package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi
 
 import android.os.Bundle
 import android.view.MotionEvent
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -15,6 +16,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.KeepScreenOnEvaluator
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.ScanMethod
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.ScanCommand
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.navigation.AacNavHost
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.theme.KuvakommunikaatiosovellusMVPPrototyyppiTheme
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.usage.UsageViewModel
@@ -30,6 +33,8 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var lastActivity = LocalDateTime.now()
+    private var usage: UsageViewModel? = null
+    private val scanKeysDown = mutableSetOf<Int>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,6 +51,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         val usageViewModel = ViewModelProvider(this, factory)[UsageViewModel::class.java]
+        usage = usageViewModel
         val editViewModel = ViewModelProvider(this, factory)[EditViewModel::class.java]
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -75,6 +81,34 @@ class MainActivity : ComponentActivity() {
         return super.dispatchTouchEvent(event)
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_UP && scanKeysDown.remove(event.keyCode)) return true
+        val vm = usage
+        if (vm != null && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+            vm.scanController.state.value.running) {
+            val manual = vm.uiState.value.settings.scanMethod == ScanMethod.MANUAL
+            val command = when (event.keyCode) {
+                KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_DPAD_CENTER,
+                KeyEvent.KEYCODE_VOLUME_UP -> ScanCommand.SELECT
+                KeyEvent.KEYCODE_SPACE -> if (manual)
+                    ScanCommand.NEXT else ScanCommand.SELECT
+                KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_DOWN,
+                KeyEvent.KEYCODE_VOLUME_DOWN -> if (manual)
+                    ScanCommand.NEXT else null
+                else -> null
+            }
+            if (command != null) {
+                lastActivity = LocalDateTime.now()
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    scanKeysDown += event.keyCode
+                    if (event.repeatCount == 0) vm.scanController.command(command)
+                }
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onUserInteraction() {
         super.onUserInteraction()
         lastActivity = LocalDateTime.now()
@@ -82,6 +116,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        scanKeysDown.clear()
         val container = (application as AacApplication).container
         container.touchInputGuard.reset()
         lifecycleScope.launch { container.audioFeedbackService.stop() }

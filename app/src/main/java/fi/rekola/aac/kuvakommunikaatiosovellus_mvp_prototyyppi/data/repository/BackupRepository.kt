@@ -27,7 +27,10 @@ data class BackupContents(
     }
 
     val mediaPaths: Set<String> get() = buildSet {
-        folders.forEach { addAll(listOfNotNull(it.audioPath, it.vsdBgPath)) }
+        folders.forEach {
+            it.audioPath?.let(::add)
+            it.vsdBgPath?.takeUnless { path -> path.startsWith("icon:") }?.let(::add)
+        }
         cards.forEach { it.audioPath?.let(::add) }
         images.forEach { if (!it.imagePath.startsWith("icon:")) add(it.imagePath) }
         hotspots.forEach { it.audioPath?.let(::add) }
@@ -35,7 +38,7 @@ data class BackupContents(
 
     fun mapMedia(paths: Map<String, String>) = copy(
         folders = folders.map { it.copy(audioPath = it.audioPath?.let(paths::getValue),
-            vsdBgPath = it.vsdBgPath?.let(paths::getValue)) },
+            vsdBgPath = it.vsdBgPath?.let { path -> if (path.startsWith("icon:")) path else paths.getValue(path) }) },
         cards = cards.map { it.copy(audioPath = it.audioPath?.let(paths::getValue)) },
         images = images.map { it.copy(imagePath = paths[it.imagePath] ?: it.imagePath) },
         hotspots = hotspots.map { it.copy(audioPath = it.audioPath?.let(paths::getValue)) },

@@ -74,7 +74,7 @@ fun AacImage(
     }
 }
 
-private fun symbol(id: String): ImageVector = when (id) {
+internal fun symbol(id: String): ImageVector = when (id) {
     "home" -> Icons.Default.Home
     "restaurant" -> Icons.Default.Restaurant
     "directions_run" -> Icons.AutoMirrored.Filled.DirectionsRun

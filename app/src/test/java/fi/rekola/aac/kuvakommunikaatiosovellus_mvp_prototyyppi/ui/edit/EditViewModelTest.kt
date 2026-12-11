@@ -8,6 +8,7 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.TouchInputGuard
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdHotspotCoords
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -39,6 +40,90 @@ class EditViewModelTest {
     }
     @After fun tearDown() { store.clear(); Dispatchers.resetMain() }
     private fun start() { vm.startSession(2); }
+
+    @Test fun `VSD creation saves background hotspots and order together`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.newVsdPage()
+        vm.updateDraft { it.withLabel("Keittiö") }
+        vm.setVsdBackground("images/kitchen.jpg")
+        val first = vm.addHotspot(VsdHotspotCoords.Rectangle(.1f, .1f, .3f, .4f))
+        val second = vm.addHotspot(VsdHotspotCoords.Circle(.5f, .5f, .2f))
+        vm.updateHotspot(first) { it.copy(label = "Vesi", targetId = 3, showOutline = false) }
+        vm.updateHotspot(second) { it.copy(label = "Leipä") }
+        vm.recordHotspot(first, "audio/water.m4a")
+        vm.moveHotspot(second, -1)
+        assertTrue(repository.hotspots.value.isEmpty())
+        vm.saveEditor(); runCurrent()
+        val folder = repository.folders.value.last().folder
+        assertEquals("VSD", folder.pageType)
+        assertEquals("images/kitchen.jpg", folder.vsdBgPath)
+        val saved = repository.observeHotspots(folder.id).first()
+        assertEquals(listOf("Leipä", "Vesi"), saved.map { it.label })
+        assertEquals(listOf(0, 1), saved.map { it.scanIndex })
+        assertEquals(3L, saved.last().targetId)
+        assertEquals("audio/water.m4a", saved.last().audioPath)
+        assertFalse(saved.last().showOutline)
+        assertNull(vm.uiState.value.draft)
+    }
+
+    @Test fun `VSD deletes are local until save and support draft and session undo`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.newVsdPage(); vm.updateDraft { it.withLabel("Tilanne") }; vm.setVsdBackground("icon:home")
+        val coords = VsdHotspotCoords.Rectangle(.1f, .1f, .3f, .3f)
+        val a = vm.addHotspot(coords)
+        val b = vm.addHotspot(coords)
+        vm.deleteHotspot(a)
+        vm.updateHotspot(b) { it.copy(label = "Säilyvä muutos") }
+        vm.undoHotspotDeletion()
+        assertEquals("Säilyvä muutos", vm.uiState.value.draft!!.hotspots.first { it.id == b }.label)
+        assertFalse(vm.uiState.value.draft!!.hotspots.first { it.id == a }.isDeleted)
+        vm.saveEditor(); runCurrent()
+        val id = repository.folders.value.last().folder.id
+        vm.editFolder(id); runCurrent()
+        val saved = vm.uiState.value.draft!!.hotspots
+        vm.deleteHotspot(saved.first().id)
+        assertTrue(repository.hotspots.value.none { it.isDeleted })
+        vm.saveEditor(); runCurrent()
+        assertEquals(1, vm.uiState.value.undoCount)
+        assertEquals(1, repository.hotspots.value.count { it.isDeleted })
+        vm.undoDeletion(); runCurrent()
+        assertTrue(repository.hotspots.value.none { it.isDeleted })
+        assertEquals(0, vm.uiState.value.undoCount)
+    }
+
+    @Test fun `VSD cancel preserves saved data and deletes only new media`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.newVsdPage(); vm.updateDraft { it.withLabel("Ennen") }; vm.setVsdBackground("images/original-scene.jpg")
+        vm.addHotspot(VsdHotspotCoords.Circle(.5f, .5f, .2f))
+        vm.saveEditor(); runCurrent()
+        val folder = repository.folders.value.last()
+        val before = repository.hotspots.value
+        vm.editFolder(folder.folder.id); runCurrent()
+        vm.setVsdBackground("images/cancel-scene.jpg")
+        vm.recordHotspot(before.single().id, "audio/cancel-hotspot.m4a")
+        vm.deleteHotspot(before.single().id)
+        vm.cancelEditor(); runCurrent()
+        assertEquals(folder, repository.folders.value.last())
+        assertEquals(before, repository.hotspots.value)
+        assertTrue(deletedFiles.containsAll(listOf("images/cancel-scene.jpg", "audio/cancel-hotspot.m4a")))
+        assertFalse(deletedFiles.contains("images/original-scene.jpg"))
+    }
+
+    @Test fun `VSD invalid save keeps draft and hybrid navigation saves first`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.newVsdPage(); vm.updateDraft { it.withLabel("Tilanne") }
+        vm.saveEditor(); runCurrent()
+        assertNotNull(vm.uiState.value.draft)
+        assertNotNull(vm.uiState.value.errorMessage)
+        vm.setVsdBackground("icon:home")
+        vm.addHotspot(VsdHotspotCoords.Circle(.5f, .5f, .2f))
+        vm.saveAndOpenHybrid(); runCurrent()
+        assertNull(vm.uiState.value.draft)
+        assertEquals(repository.folders.value.last().folder.id, vm.uiState.value.currentFolderId)
+        assertEquals("VSD", vm.uiState.value.currentFolder!!.folder.pageType)
+        vm.newContent(false)
+        assertEquals(vm.uiState.value.currentFolderId, vm.uiState.value.draft!!.card!!.folderId)
+    }
 
     @Test fun `PIN and math protection reject invalid input`() {
         val math = MathChallenge(6, 7)
@@ -387,6 +472,23 @@ class EditViewModelTest {
 }
 
 private class FakeEditRepository : EditRepository {
+    val hotspots = MutableStateFlow(emptyList<VsdHotspotEntity>())
+    override fun observeHotspots(folderId: Long) = hotspots.map { rows ->
+        rows.filter { it.folderId == folderId && !it.isDeleted }.sortedWith(compareBy({ it.scanIndex }, { it.id }))
+    }
+    override suspend fun saveVsdPage(folder: FolderWithImages, hotspots: List<VsdHotspotEntity>): VsdSaveResult {
+        require(!folder.folder.vsdBgPath.isNullOrBlank()) { "Valitse tilannekuvasivun taustakuva." }
+        require(hotspots.filterNot { it.isDeleted }.all { it.label.isNotBlank() })
+        val before = references()
+        val removed = hotspots.filter { it.id > 0 && it.isDeleted }.map { it.id }
+        saveContents(emptyList(), listOf(folder))
+        val id = folder.folder.id.takeUnless { it == 0L } ?: folders.value.last().folder.id
+        val saved = hotspots.filterNot { it.id < 0 && it.isDeleted }.map { row ->
+            row.copy(id = row.id.takeIf { it > 0 } ?: nextId++, folderId = id)
+        }
+        this.hotspots.update { rows -> rows.filterNot { it.folderId == id } + saved }
+        return VsdSaveResult(id, before - references(), DeletionSnapshot(hotspotIds = removed))
+    }
     override val settings = MutableStateFlow(AppSettings())
     val folders = MutableStateFlow(listOf(
         FolderWithImages(KansioEntity(id = 1, title = "Koti", bgColor = -1, textColor = 0xFF000000.toInt()), emptyList()),
@@ -457,6 +559,7 @@ private class FakeEditRepository : EditRepository {
         if (restoreFails) throw IOException("Palautus ei onnistunut.")
         folders.update { rows -> rows.map { if (it.folder.id in snapshot.folderIds) it.copy(folder = it.folder.copy(isDeleted = false)) else it } }
         cards.update { rows -> rows.map { if (it.card.id in snapshot.cardIds) it.copy(card = it.card.copy(isDeleted = false)) else it } }
+        hotspots.update { rows -> rows.map { if (it.id in snapshot.hotspotIds) it.copy(isDeleted = false) else it } }
     }
     suspend fun purge() {
         if (purgeFails) throw IOException("Siivous ei onnistunut.")
@@ -466,6 +569,7 @@ private class FakeEditRepository : EditRepository {
     }
     private fun references(): Set<String> = (cards.value.flatMap { row -> row.images.map { it.imagePath } +
         listOfNotNull(row.card.audioPath) } + folders.value.flatMap { row -> row.images.map { it.imagePath } +
-        listOfNotNull(row.folder.audioPath) }).filterNot { it.startsWith("icon:") }.toSet()
+        listOfNotNull(row.folder.audioPath, row.folder.vsdBgPath) } +
+        hotspots.value.mapNotNull { it.audioPath }).filterNot { it.startsWith("icon:") }.toSet()
     override suspend fun unreferencedPaths(candidates: Set<String>) = candidates - references()
 }

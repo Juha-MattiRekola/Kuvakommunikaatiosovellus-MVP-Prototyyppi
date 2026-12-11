@@ -33,6 +33,6 @@ data class VsdHotspotEntity(
     @ColumnInfo(name = "is_deleted") val isDeleted: Boolean = false,
 ) {
     init {
-        require(shapeType in setOf("RECT", "CIRCLE", "POLYGON")) { "Tuntematon alueen muoto." }
+        require(shapeType in setOf("RECT", "RECTANGLE", "CIRCLE", "POLYGON", "FREEFORM")) { "Tuntematon alueen muoto." }
     }
 }

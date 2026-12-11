@@ -44,6 +44,9 @@ class SettingsDataStore(private val dataStore: DataStore<Preferences>) {
             preferences[Keys.keepScreenOnUntilMinute] = settings.keepScreenOnUntilMinute
             preferences[Keys.scanModeEnabled] = settings.scanModeEnabled
             preferences[Keys.scanIntervalMs] = settings.scanIntervalMs
+            preferences[Keys.scanMethod] = settings.scanMethod.name
+            preferences[Keys.scanIncludeNavigation] = settings.scanIncludeNavigation
+            preferences[Keys.scanShowManualControls] = settings.scanShowManualControls
         }
     }
 
@@ -77,6 +80,9 @@ class SettingsDataStore(private val dataStore: DataStore<Preferences>) {
             keepScreenOnUntilMinute = preferences[Keys.keepScreenOnUntilMinute] ?: defaults.keepScreenOnUntilMinute,
             scanModeEnabled = preferences[Keys.scanModeEnabled] ?: defaults.scanModeEnabled,
             scanIntervalMs = preferences[Keys.scanIntervalMs] ?: defaults.scanIntervalMs,
+            scanMethod = preferences[Keys.scanMethod]?.let { enumValueOf<ScanMethod>(it) } ?: defaults.scanMethod,
+            scanIncludeNavigation = preferences[Keys.scanIncludeNavigation] ?: defaults.scanIncludeNavigation,
+            scanShowManualControls = preferences[Keys.scanShowManualControls] ?: defaults.scanShowManualControls,
         )
     }
 
@@ -104,5 +110,8 @@ class SettingsDataStore(private val dataStore: DataStore<Preferences>) {
         val keepScreenOnUntilMinute = intPreferencesKey("keep_screen_on_until_minute")
         val scanModeEnabled = booleanPreferencesKey("scan_mode_enabled")
         val scanIntervalMs = longPreferencesKey("scan_interval_ms")
+        val scanMethod = stringPreferencesKey("scan_method")
+        val scanIncludeNavigation = booleanPreferencesKey("scan_include_navigation")
+        val scanShowManualControls = booleanPreferencesKey("scan_show_manual_controls")
     }
 }

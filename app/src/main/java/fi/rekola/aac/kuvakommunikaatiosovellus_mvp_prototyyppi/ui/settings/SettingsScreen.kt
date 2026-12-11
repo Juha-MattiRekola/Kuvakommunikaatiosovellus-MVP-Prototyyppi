@@ -65,6 +65,7 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.En
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.KeepScreenOnMode
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.NavBarPosition
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.WordSupportMode
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.ScanMethod
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.edit.EditorInput
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.edit.rememberEditorInput
 import java.io.IOException
@@ -229,6 +230,35 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                     WordSupportMode.INFLECTIONS to "Taivutusmuodot"), state.canEdit) { value ->
                 viewModel.changeSettings { it.copy(wordSupportMode = value) }
             }
+
+            SectionHeading("Skannaus ja kytkinohjaus")
+            SettingSwitch("Skannaustoiminto käytössä", settings.scanModeEnabled, state.canEdit) { value ->
+                viewModel.changeSettings { it.copy(scanModeEnabled = value) }
+            }
+            Text("Skannaus korostaa yhden kohteen kerrallaan. Valitse korostettu kohde kytkimellä.")
+            SettingChoices("Skannaustapa", settings.scanMethod,
+                listOf(ScanMethod.AUTOMATIC to "Automaattinen (1 kytkin tai näyttökosketus)",
+                    ScanMethod.MANUAL to "Manuaalinen (2 kytkintä)"), state.canEdit) { value ->
+                viewModel.changeSettings { it.copy(scanMethod = value) }
+            }
+            if (settings.scanMethod == ScanMethod.AUTOMATIC) {
+                SettingSlider("Skannausviive", settings.scanIntervalMs / 1000f, 1f..5f, 7,
+                    state.canEdit, { String.format(Locale.forLanguageTag("fi-FI"), "%.1f s", it) }) { value ->
+                    viewModel.changeSettings { it.copy(scanIntervalMs = (value * 2).roundToLong() * 500L) }
+                }
+            }
+            SettingSwitch("Sisällytä navigaatio- ja ydinsanapalkki skannaukseen",
+                settings.scanIncludeNavigation, state.canEdit) { value ->
+                viewModel.changeSettings { it.copy(scanIncludeNavigation = value) }
+            }
+            SettingSwitch("Näytä Seuraava- ja Valitse-painikkeet", settings.scanShowManualControls,
+                state.canEdit) { value ->
+                viewModel.changeSettings { it.copy(scanShowManualControls = value) }
+            }
+            Text("Bluetooth-kytkin voi toimia näppäimistönä. Valitse: Enter, keskimmäinen nuolipainike " +
+                "tai äänenvoimakkuus ylös. Automaattisessa skannauksessa myös välilyönti tai näytön kosketus valitsee. " +
+                "Manuaalisessa skannauksessa Seuraava: välilyönti, sarkain, nuoli oikealle tai alas tai äänenvoimakkuus alas. " +
+                "Lukosta pääset aikuisen muokkaustilaan.")
 
             SectionHeading("Muokkaustilan suojaus")
             SettingChoices("Muokkauksen avaaminen", state.selectedProtection,

@@ -8,6 +8,7 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.Ke
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.NavBarPosition
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.SettingsDataStore
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.WordSupportMode
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.ScanMethod
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -44,6 +45,7 @@ class SettingsDataStoreTest {
             keepScreenOnMode = KeepScreenOnMode.UNTIL_TIME, keepScreenOnMinutes = 45,
             keepScreenOnUntilHour = 21, keepScreenOnUntilMinute = 15,
             scanModeEnabled = true, scanIntervalMs = 1500,
+            scanMethod = ScanMethod.MANUAL, scanIncludeNavigation = false, scanShowManualControls = false,
         )
         store.update { expected }
         assertEquals(expected, store.settings.first())
@@ -84,6 +86,10 @@ class SettingsDataStoreTest {
         KeepScreenOnMode.entries.forEach { value ->
             store.update { it.copy(keepScreenOnMode = value) }
             assertEquals(value, store.settings.first().keepScreenOnMode)
+        }
+        ScanMethod.entries.forEach { value ->
+            store.update { it.copy(scanMethod = value) }
+            assertEquals(value, store.settings.first().scanMethod)
         }
     }
 }

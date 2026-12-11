@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.AacImage
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.scanHighlight
 import kotlinx.coroutines.launch
 
 @Composable
@@ -57,6 +58,7 @@ internal fun MessageBar(state: UsageUiState, viewModel: UsageViewModel, onReques
             ) { scrollByCard(-1) }
             Box(
                 Modifier.weight(1f).height(if (landscape) 80.dp else 104.dp)
+                    .scanHighlight(state.scanKey == "sentence")
                     .clickable(enabled = state.messageBarCards.isNotEmpty(), onClickLabel = "Toista koko lause") {
                         viewModel.speakSentence()
                     }
@@ -85,16 +87,20 @@ internal fun MessageBar(state: UsageUiState, viewModel: UsageViewModel, onReques
                 if (state.isMessageFlipped) scroll.canScrollBackward else scroll.canScrollForward,
             ) { scrollByCard(1) }
             val deleteActions: @Composable () -> Unit = {
+              Box(Modifier.scanHighlight(state.scanKey == "removeLast")) {
                 AacIconButton("Poista viimeinen kuva", Icons.AutoMirrored.Filled.Backspace,
                     state.messageBarCards.isNotEmpty(), viewModel::removeLastMessageCard)
+              }
+              Box(Modifier.scanHighlight(state.scanKey == "clearMessage")) {
                 AacIconButton("Tyhjennä viesti", Icons.Default.DeleteSweep,
                     state.messageBarCards.isNotEmpty(), viewModel::clearMessageBar)
+              }
             }
             if (landscape) Row { deleteActions() } else Column { deleteActions() }
-            AacIconButton(
+            Box(Modifier.scanHighlight(state.scanKey == "flipMessage")) { AacIconButton(
                 if (state.isMessageFlipped) "Käännä viesti itseä kohti" else "Käännä viesti keskustelukumppanille",
                 Icons.Default.ScreenRotation, onClick = viewModel::flipMessageBar,
-            )
+            ) }
             if (onRequestEdit != null)
                 AacIconButton("Avaa aikuisen lukitus", Icons.Default.Lock, onClick = onRequestEdit)
         }
