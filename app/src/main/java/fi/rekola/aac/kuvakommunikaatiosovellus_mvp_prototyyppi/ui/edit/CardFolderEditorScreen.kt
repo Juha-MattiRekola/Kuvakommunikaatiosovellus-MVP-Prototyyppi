@@ -205,10 +205,14 @@ fun CardFolderEditorScreen(
                     vm.updateDraft { d -> d.copy(card = card.copy(borderColor = color)) }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(card.isCoreWord, { value -> vm.updateDraft { d -> d.copy(card = card.copy(isCoreWord = value)) } },
-                        Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp), enabled = !blocked)
+                    Switch(card.isCoreWord, { value -> vm.updateDraft { d -> d.copy(card = card.copy(isCoreWord = value)) } },
+                        Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .semantics { contentDescription = "Kiinnitä ydinsanoihin" },
+                        enabled = !blocked && state.canToggleCore)
                     Text("Kiinnitä ydinsanoihin")
                 }
+                if (!state.canToggleCore) Text(
+                    fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.CoreWordPolicy.LIMIT_MESSAGE)
                 ValueSlider("Äänenvoimakkuus", card.audioVolume, 0f..1f, !blocked) { value ->
                     vm.updateDraft { d -> d.copy(card = card.copy(audioVolume = value)) }
                 }
@@ -229,13 +233,7 @@ fun CardFolderEditorScreen(
             if (recording.isRecording) Text("Nauhoitetaan: ${timestamp(recording.durationMs)}")
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 EditButton("Esikuuntele", Icons.Default.PlayArrow, !blocked, Modifier.fillMaxWidth(), ::preview)
-                if (recording.isRecording) EditButton("Pysäytä nauhoitus", Icons.Default.Stop, !state.busy, Modifier.fillMaxWidth()) {
-                    vm.mediaAction("Nauhoituksen tallentaminen epäonnistui.") {
-                        val result = recorder.stop()
-                        vm.addRecording(result.relativePath, result.durationMs)
-                    }
-                } else EditButton(if (draft.audioPath == null) "Nauhoita" else "Nauhoita uudelleen",
-                    Icons.Default.Mic, !blocked, Modifier.fillMaxWidth()) {
+                if (!recording.isRecording) RecordingButton(false, !blocked, Modifier.fillMaxWidth()) {
                     if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
                         startRecording() else microphone.launch(Manifest.permission.RECORD_AUDIO)
                 }
@@ -271,6 +269,13 @@ fun CardFolderEditorScreen(
                         vm.updateDraft { it.withAudio(it.audioPath, start.toInt(), (end.toInt() + 100).coerceAtMost(duration.toInt())) }
                     }
                 }
+            }
+        }
+        if (recording.isRecording) RecordingButton(true, !state.busy,
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            vm.mediaAction("Nauhoituksen tallentaminen epäonnistui.") {
+                val result = recorder.stop()
+                vm.addRecording(result.relativePath, result.durationMs)
             }
         }
         Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

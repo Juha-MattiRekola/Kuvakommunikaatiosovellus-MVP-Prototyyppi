@@ -39,7 +39,7 @@ Lue aina arkkitehtuuri-, tietomalli- ja saavutettavuusvaatimukset tiedostosta `.
 - ZIP-palvelun JVM-testit käyttävät vain testiriippuvuutena `org.json:json`-kirjastoa. Sovelluksessa käytetään Androidin omaa `org.json`-toteutusta. Laitetestit kattavat lisäksi Roomin todelliset vierasavaimet ja palautustransaktion.
 
 ## Käyttötilan pito ja tavutettu puhe
-- Pitoaika aktivoi kohteen heti kynnyksellä. Pitopalkki täyttyy saman ajan kuluessa. Ennen kynnystä nostaminen, kohteelta poistuminen tai touchSlopin ylittävä liike peruu valinnan; nollaviiveellä valinta tapahtuu tavallisella nostolla ilman ajastettua odotusta.
+- Pitoaika aktivoi kohteen heti kynnyksellä. Pitopalkki täyttyy saman ajan kuluessa. Ennen kynnystä nostaminen, kohteelta poistuminen tai vierityksen kuluttama ele peruu valinnan. Kohteen sisäinen liike ei yksin peru pitoa; nollaviiveellä valinta tapahtuu tavallisella nostolla ilman ajastettua odotusta.
 - `TouchInputGuard.onHold` säilyttää kosketuslukon nostoon/peruutukseen asti. `finishActivation` päättää vain aktivointikomennon lukon. Debounce alkaa aktivoinnista, eikä nosto aktivoi pidolla jo valittua kohdetta uudelleen.
 - Tavutus käyttää ensisijaisesti `word_forms`-tavuja, muuten `FinnishSyllabifier`-sääntöjä. Sääntöpohjainen tavutus ei tunnista kaikkia yhdyssanarajoja tai vierasnimiä; ne voi korjata eksplisiittisellä tavutuksella.
 - Tavutuspuheessa normaalia korttiääntä (myös rajattua omaa äänitettä) tai kansion TTS-nimeä seuraa 400 ms tauko. Tavut puhutaan erillisinä TTS-jaksoina, välissä 210 ms hiljaisuus ja sanojen välissä 320 ms. Yhteensä alle kaksitavuista ilmausta ei toisteta uudelleen.
@@ -57,9 +57,16 @@ Lue aina arkkitehtuuri-, tietomalli- ja saavutettavuusvaatimukset tiedostosta `.
 
 ## Käyttäjätestauksen parannukset
 - Kolmen sormen alaspyyhkäisy avaa muokkaustilan suoraan kertolasku-, vahvistus-, pyyhkäisy- ja ei suojausta -tiloissa. PIN-suojaus kysytään myös eleellä. Lukkopainike kysyy aina asetetun tarkistuksen. Kertolaskun ja PIN:n Valmis-näppäin toimii kuin Avaa.
-- Navigaatiopalkissa näkyvät Kyllä ja Ei. Muut ydinsanat ovat Muut sanat -valikossa. Skannauksessa kaikki ydinsanat näkyvät suoraan. VSD-sivun Takaisin on sivun yläreunassa, ei navigaatiopalkissa.
+- Navigaatiopalkissa näkyvät Kyllä ja Ei. Muut ydinsanat ovat Muut-painikkeen valikossa. Skannauksessa kaikki enintään kuusi ydinsanaa näkyvät suoraan. VSD-sivun ja ruudukon Takaisin on sama kelluva painike oikeassa alakulmassa.
 - Viestipalkin vähimmäiskorkeus on 84 dp ja sen painikkeet 56 dp. VSD-kansiot erottuvat katkoviivakehyksellä ja Tilannekuva-merkillä.
-- Tavutuspuheessa suurennus näkyy vähintään `max(perusaika, 3,2 s, 1,4 s + 450 ms × tavut)` ja lisäksi puheen loppuun asti, enintään 20 s. Lyhennetyn näköiset tavut, kuten "ko", saavat TTS:lle pehmeän tavuviivan, eikä tavuihin välitetä välimerkkejä.
+- Tavutuspuheessa kortin, kansion ja aktiivisuuskentän suurennus näkyy vähintään `max(perusaika, 3,2 s, 1,4 s + 450 ms × tavut)` ja lisäksi puheen loppuun asti, yhteensä enintään 20 s. `TtsSyllablePronunciationSanitizer` normalisoi vain TTS-tavut ja ehkäisee lyhennelaajennuksia ääntämistuella; näkyvä tavutus ei muutu. Moottorikohtainen ääntäminen tarkistetaan laitteella.
 - Äänitys käyttää VOICE_RECOGNITION-lähdettä, MPEG-4/AAC-muotoa, monoa, 44,1 kHz:n näytteenottotaajuutta ja 128 kbit/s:n bittinopeutta. Värinä on 45 ms:n kertaisku Vibrator-rajapinnalla.
 - VSD-taustakuvan kääntö tallentaa uuden kuvatiedoston ja kiertää alueet samalla `VsdGeometry.rotateClockwise`-funktiolla. Uusi alue jää ensin hienosäätötilaan, jossa on kahvat ja siirtopainikkeet. Valmis avaa alueen tiedot.
 - Sovelluksen nimi on Symbo. Ikoni on adaptiivinen vektori: tumma sininen #0D2B52 tausta ja oranssi #FF9500 puhekupla. Rasteri-mipmapeja ei käytetä, koska minSdk on 26.
+
+## Käyttäjätestauksen parannuskierros 2
+- Värinä käyttää esteettömyysattribuutteja. Asetukset ilmoittavat laitteen mahdollisista rajoituksista ja tarjoavat turvalliset siirtymät ääni- ja näyttöasetuksiin ilman WRITE_SETTINGS-lupaa.
+- VSD-viestielementin pikkukuva rajataan alueen suhteellisesta bounding boxista 7 prosentin marginaalilla. Coil näytteistää ja välimuistittaa kuvan; viestipalkin piilotus ei estä alueiden toimintaa.
+- Kuudes ydinsana on sallittu. Kun kuusi muuta korttia on kiinnitetty, uuden kortin kiinnitys on passiivinen ja syy näkyy editorissa. Nykyisen ydinsanan voi aina irrottaa.
+- Kameran esikatselu ja kuvaus jakavat ViewPortin. Neliökehikon rajaus tehdään ennen vahvistusta, ja vahvistettu kuva tallennetaan sellaisenaan.
+- Asetuksissa on yksi kiinteä Takaisin-painike. Lepotilan eston Tallennettu-vahvistus ja 900 ms vihreä palaute näytetään vasta onnistuneen tallennuksen jälkeen.

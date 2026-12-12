@@ -2,6 +2,8 @@ package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.usage
 
 import android.content.res.Configuration
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -15,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
@@ -29,11 +32,22 @@ internal fun AacIconButton(
     label: String,
     icon: ImageVector,
     enabled: Boolean = true,
-    size: Dp = 48.dp,
-    iconSize: Dp = 24.dp,
+    size: Dp = 52.dp,
+    iconSize: Dp = 32.dp,
     onClick: () -> Unit,
 ) {
-    IconButton(onClick, modifier = Modifier.sizeIn(minWidth = size, minHeight = size), enabled = enabled) {
+    val arrow = icon in listOf(Icons.Default.ChevronLeft, Icons.Default.ChevronRight,
+        Icons.Default.KeyboardArrowUp, Icons.Default.KeyboardArrowDown)
+    if (arrow) FilledIconButton(onClick,
+        modifier = Modifier.sizeIn(minWidth = size, minHeight = size)
+            .border(2.dp, Color(0xFF0D2B52), RoundedCornerShape(12.dp)),
+        enabled = enabled, shape = RoundedCornerShape(12.dp),
+        colors = IconButtonDefaults.filledIconButtonColors(
+            containerColor = Color(0xFF0D2B52), contentColor = Color.White,
+            disabledContainerColor = Color(0xFFE0E0E0), disabledContentColor = Color(0xFF616161),
+        )) {
+        Icon(icon, contentDescription = label, modifier = Modifier.size(iconSize))
+    } else IconButton(onClick, modifier = Modifier.sizeIn(minWidth = size, minHeight = size), enabled = enabled) {
         Icon(icon, contentDescription = label, modifier = Modifier.size(iconSize))
     }
 }
@@ -82,9 +96,12 @@ internal fun MessageBar(state: UsageUiState, viewModel: UsageViewModel, onReques
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    itemsIndexed(state.messageBarCards) { _, card ->
+                    itemsIndexed(state.messageItems) { _, item ->
+                        val card = item.card
                         Column(Modifier.widthIn(min = 64.dp, max = 104.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            AacImage(card.images, Modifier.size(if (landscape) 40.dp else 56.dp))
+                            val imageModifier = Modifier.size(if (landscape) 40.dp else 56.dp)
+                            if (item.thumbnail != null) VsdMessageThumbnail(item.thumbnail, imageModifier)
+                            else AacImage(card.images, imageModifier)
                             Text(card.card.label, maxLines = 2, textAlign = TextAlign.Center,
                                 style = if (landscape) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium)
                         }

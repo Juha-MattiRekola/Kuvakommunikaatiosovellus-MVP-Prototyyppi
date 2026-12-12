@@ -4,6 +4,7 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.Ap
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.StarterVocabulary
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.*
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.CoreWordPolicy
 
 data class ContentDraft(
     val card: KuvakorttiEntity? = null,
@@ -37,6 +38,7 @@ data class EditUiState(
     val folders: List<FolderWithImages> = emptyList(),
     val allFolders: List<FolderWithImages> = emptyList(),
     val cards: List<CardWithImages> = emptyList(),
+    val coreWords: List<CardWithImages> = emptyList(),
     val history: List<Long> = emptyList(),
     val selectedFolders: Set<Long> = emptySet(),
     val selectedCards: Set<Long> = emptySet(),
@@ -52,4 +54,12 @@ data class EditUiState(
 ) {
     val draft: ContentDraft? get() = drafts.getOrNull(draftIndex)
     val canGoBack: Boolean get() = currentFolderId != StarterVocabulary.ROOT_ID
+    fun otherPinnedCount(card: KuvakorttiEntity): Int {
+        val editedIds = drafts.mapNotNull { it.card?.id?.takeIf { id -> id != 0L } }.toSet()
+        return coreWords.count { it.card.id !in editedIds && it.card.id != card.id } +
+            drafts.filterIndexed { index, _ -> index != draftIndex }.count { it.card?.isCoreWord == true }
+    }
+    val canToggleCore: Boolean get() = draft?.card?.let {
+        CoreWordPolicy.canToggle(it.isCoreWord, otherPinnedCount(it))
+    } ?: false
 }

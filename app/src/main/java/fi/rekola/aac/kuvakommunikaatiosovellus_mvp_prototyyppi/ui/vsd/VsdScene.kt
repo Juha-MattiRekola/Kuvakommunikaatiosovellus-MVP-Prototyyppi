@@ -34,6 +34,7 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.Aac
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.symbol
 import kotlinx.coroutines.withContext
 import kotlin.math.*
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.HoldGesturePolicy
 
 @Composable
 internal fun VsdScene(
@@ -128,7 +129,12 @@ internal fun VsdScene(
                             var activated = false
                             val up = if (accepted && minPressMs > 0 && !editing) {
                                 try {
-                                    withTimeout(minPressMs) { waitForSceneRelease(down) { hit(it)?.id == row.id } }
+                                    withTimeout(minPressMs) { waitForSceneRelease(down, holding = true) {
+                                        at(it)?.let { point ->
+                                            VsdGeometry.contains(valid.first { it.first.id == row.id }.second,
+                                                point, rect.width, rect.height)
+                                        } == true
+                                    } }
                                 } catch (_: PointerEventTimeoutCancellationException) {
                                     callbacks.hold(down.id.value)
                                     activated = true
@@ -232,7 +238,7 @@ internal fun VsdScene(
                         currentActivation(row).accessible(); true
                     }
                 }.focusable()) {
-                    if (editing) Surface(color = Color.Black, contentColor = Color.White) {
+                    if (editing && row.id != adjustId) Surface(color = Color.Black, contentColor = Color.White) {
                         Text("#${index + 1} ${row.label}", Modifier.padding(4.dp), maxLines = 2)
                     }
                     if (row.id == pressing && minPressMs > 0) LinearProgressIndicator(
@@ -245,13 +251,13 @@ internal fun VsdScene(
 }
 
 private suspend fun AwaitPointerEventScope.waitForSceneRelease(
-    down: PointerInputChange, hit: (Offset) -> Boolean,
+    down: PointerInputChange, holding: Boolean = false, hit: (Offset) -> Boolean,
 ): PointerInputChange? {
     while (true) {
         val event = awaitPointerEvent()
         val pointer = event.changes.firstOrNull { it.id == down.id } ?: return null
-        if (pointer.isConsumed || !hit(pointer.position) ||
-            (pointer.position - down.position).getDistance() > viewConfiguration.touchSlop) return null
+        if (HoldGesturePolicy.shouldCancel(hit(pointer.position), pointer.isConsumed) ||
+            (!holding && (pointer.position - down.position).getDistance() > viewConfiguration.touchSlop)) return null
         if (!pointer.pressed) return pointer
         if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.isConsumed }) return null
     }

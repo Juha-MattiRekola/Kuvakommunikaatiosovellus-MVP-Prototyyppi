@@ -76,7 +76,7 @@ class SpeechPlaybackTest {
         playback.join()
         assertEquals(listOf(
             0L to "normal", 1000L to "silence:400", 1400L to "o",
-            1500L to "silence:210", 1710L to "me", 1810L to "silence:210", 2020L to "na",
+            1500L to "silence:210", 1710L to "meh", 1810L to "silence:210", 2020L to "na",
         ), events)
     }
 
@@ -89,8 +89,8 @@ class SpeechPlaybackTest {
             silence = { events += "silence:$it" },
         )
         assertEquals(listOf(
-            "Ruoka ja juoma", "silence:400", "Ruo", "silence:210", "ka",
-            "silence:320", "ja", "silence:320", "juo", "silence:210", "ma",
+            "Ruoka ja juoma", "silence:400", "ruo", "silence:210", "kah",
+            "silence:320", "ja", "silence:320", "juo", "silence:210", "mah",
         ), events)
     }
 
@@ -110,6 +110,27 @@ class SpeechPlaybackTest {
             speak = { fail("Normal sequence must not be syllabified") },
             silence = { fail("Normal sequence must not add pauses") })
         assertEquals(1, sentences)
+    }
+
+    @Test fun `only separate syllable utterances are sanitized and visible plans remain unchanged`() = runTest {
+        mapOf(
+            "Maito" to ("Mai-to" to listOf("mai", "toh")),
+            "Ruoka ja juoma" to ("Ruo-ka ja juo-ma" to listOf("ruo", "kah", "ja", "juo", "mah")),
+            "Koti ja koulu" to ("Ko-ti ja kou-lu" to listOf("koh", "tih", "ja", "kou", "lu")),
+        ).forEach { (text, expectation) ->
+            val words = FinnishSyllabifier.syllabify(text)
+            val originalDisplay = FinnishSyllabifier.display(words)
+            val spoken = mutableListOf<String>()
+            playWithSyllables(
+                words,
+                normal = { spoken += text },
+                speak = { spoken += it },
+                silence = {},
+            )
+            assertEquals(listOf(text) + expectation.second, spoken)
+            assertEquals(expectation.first, originalDisplay)
+            assertEquals(originalDisplay, FinnishSyllabifier.display(words))
+        }
     }
 
     @Test fun `normal playback failure propagates without speaking syllables`() = runTest {

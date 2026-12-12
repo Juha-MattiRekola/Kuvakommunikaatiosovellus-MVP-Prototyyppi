@@ -10,11 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import android.text.SpannableString
-import android.text.Spanned
-import android.text.style.TtsSpan
 import android.util.Log
-import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.FinnishSyllabifier
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.AppSettings
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KansioEntity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvakorttiEntity
@@ -208,7 +204,7 @@ class AudioFeedbackService(
                             speakText(item.text, params)
                         }
                     },
-                    speak = { speakText(syllableSpeech(it), params) },
+                    speak = { speakText(it, params) },
                     silence = { speakSilence(it) },
                 )
             }
@@ -227,16 +223,6 @@ class AudioFeedbackService(
             tts?.stop()
             if (focused) audioManager.abandonAudioFocusRequest(focusRequest)
             mutableState.value = mutableState.value.copy(isSpeaking = false)
-        }
-    }
-
-    /** Tavu merkitään tavalliseksi tekstiksi, jottei moottori tulkitse sitä lyhenteeksi (esim. "ko"). */
-    private fun syllableSpeech(syllable: String): CharSequence {
-        val text = FinnishSyllabifier.speechText(syllable)
-        val plain = text.removeSuffix(FinnishSyllabifier.SOFT_HYPHEN)
-        if (plain.isEmpty()) return text
-        return SpannableString(text).apply {
-            setSpan(TtsSpan.TextBuilder(plain).build(), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
     }
 

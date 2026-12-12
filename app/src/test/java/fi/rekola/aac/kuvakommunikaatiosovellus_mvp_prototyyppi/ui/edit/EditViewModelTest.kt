@@ -41,6 +41,22 @@ class EditViewModelTest {
     @After fun tearDown() { store.clear(); Dispatchers.resetMain() }
     private fun start() { vm.startSession(2); }
 
+    @Test fun `six core cards prevent a seventh but allow unpinning`() = runTest(dispatcher) {
+        val template = repository.cards.value.last()
+        repository.cards.value = repository.cards.value.filterNot { it.card.isCoreWord } +
+            (100L..105L).map { template.copy(card = template.card.copy(id = it)) }
+        start(); runCurrent()
+        vm.editCards(listOf(10)); runCurrent()
+        assertFalse(vm.uiState.value.canToggleCore)
+        vm.updateDraft { it.copy(card = it.card!!.copy(isCoreWord = true)) }
+        assertFalse(vm.uiState.value.draft!!.card!!.isCoreWord)
+        vm.cancelEditor(); runCurrent()
+        vm.editCards(listOf(100)); runCurrent()
+        assertTrue(vm.uiState.value.canToggleCore)
+        vm.updateDraft { it.copy(card = it.card!!.copy(isCoreWord = false)) }
+        assertFalse(vm.uiState.value.draft!!.card!!.isCoreWord)
+    }
+
     @Test fun `VSD creation saves background hotspots and order together`() = runTest(dispatcher) {
         start(); runCurrent()
         vm.newVsdPage()

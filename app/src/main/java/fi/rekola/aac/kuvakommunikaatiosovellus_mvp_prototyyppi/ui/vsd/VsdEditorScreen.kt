@@ -169,14 +169,6 @@ fun VsdEditorScreen(
                 EditButton("Valitse kansikuvake kansiolistaan", Icons.Default.Folder, !blocked, Modifier.fillMaxWidth()) {
                     cover = true; symbols = true
                 }
-                val background = folder.vsdBgPath
-                if (background != null && !background.startsWith("icon:")) {
-                    EditButton("Käännä kuvaa 90°", Icons.Default.Rotate90DegreesCw, !blocked, Modifier.fillMaxWidth()) {
-                        vm.mediaAction("Taustakuvan kääntäminen epäonnistui.") {
-                            withContext(NonCancellable) { vm.rotateVsdBackground(storage.rotateImageClockwise(background)) }
-                        }
-                    }
-                }
                 ColorPalette("Taustaväri kansiolistassa", folder.bgColor, !blocked, vm::setBackground)
                 if (folder.vsdBgPath != null) {
                     VsdScene(folder.vsdBgPath, active, Modifier.fillMaxWidth().height(sceneHeight),
@@ -190,8 +182,17 @@ fun VsdEditorScreen(
                         activation = { row -> AacActivation({ !blocked }, {}, {
                             selectedId = row.id; input.dismiss()
                         }, { if (!blocked) { selectedId = row.id; input.dismiss() } }) })
+                    val background = folder.vsdBgPath
+                    if (background != null && !background.startsWith("icon:")) {
+                        EditButton("Käännä kuvaa 90°", Icons.Default.Rotate90DegreesCw, !blocked, Modifier.fillMaxWidth()) {
+                            vm.mediaAction("Taustakuvan kääntäminen epäonnistui.") {
+                                withContext(NonCancellable) { vm.rotateVsdBackground(storage.rotateImageClockwise(background)) }
+                            }
+                        }
+                    }
                     if (adjusting != null) {
-                        Text("Hienosäädä aluetta: raahaa kahvoista kokoa tai muotoa, tai raahaa aluetta sen sisältä. " +
+                        Text("Hienosäädä aluetta #${active.indexOfFirst { it.id == adjusting.id } + 1}: ${adjusting.label}. " +
+                            "Raahaa kahvoista kokoa tai muotoa, tai raahaa aluetta sen sisältä. " +
                             "Voit käyttää myös alla olevia painikkeita.", style = MaterialTheme.typography.bodyLarge,
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                         HotspotPositionControls(adjusting, !blocked) { coords ->
@@ -268,7 +269,9 @@ fun VsdEditorScreen(
         val panelInput = rememberEditorInput()
         Surface(shape = MaterialTheme.shapes.large) {
             Column(Modifier.fillMaxWidth().heightIn(max = 720.dp).imePadding()
-                .then(panelInput.outsideTouchModifier()).verticalScroll(rememberScrollState()).padding(16.dp),
+                .then(panelInput.outsideTouchModifier()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Muokkaa aktiivisuuskenttää", style = MaterialTheme.typography.titleLarge)
                 state.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -285,10 +288,7 @@ fun VsdEditorScreen(
                 }
                 if (recording.isRecording) {
                     Text("Nauhoitetaan: ${recording.durationMs / 1000} s")
-                    EditButton("Pysäytä nauhoitus", Icons.Default.Stop, !state.busy, Modifier.fillMaxWidth()) {
-                        vm.mediaAction("Äänitteen tallentaminen epäonnistui.") { finishRecording() }
-                    }
-                } else EditButton("Nauhoita oma ääni", Icons.Default.Mic, !blocked, Modifier.fillMaxWidth()) {
+                } else RecordingButton(false, !blocked, Modifier.fillMaxWidth()) {
                     if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
                         startRecording() else microphone.launch(Manifest.permission.RECORD_AUDIO)
                 }
@@ -322,6 +322,10 @@ fun VsdEditorScreen(
                     vm.deleteHotspot(selected.id); selectedId = null
                 }
                 EditButton("Valmis", Icons.Default.Check, !state.busy, Modifier.fillMaxWidth(), ::closePanel)
+            }
+            if (recording.isRecording) RecordingButton(true, !state.busy, Modifier.fillMaxWidth()) {
+                vm.mediaAction("Äänitteen tallentaminen epäonnistui.") { finishRecording() }
+            }
             }
         }
     }

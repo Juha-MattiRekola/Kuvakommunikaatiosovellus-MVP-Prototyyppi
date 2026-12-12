@@ -71,6 +71,31 @@ class AacRepositoryTest {
     }
 
     @Test
+    fun coreLimitAllowsSixAndAtomicExchangeButRejectsSeventh() = runBlocking {
+        repository.initialize()
+        val template = repository.observeCoreWords().first().first().card.copy(id = 0)
+        while (repository.observeCoreWords().first().size < 6) repository.insertCard(template)
+        assertEquals(6, repository.observeCoreWords().first().size)
+        try {
+            repository.insertCard(template)
+            fail("Seitsemäs ydinsana tallennettiin.")
+        } catch (_: IllegalArgumentException) {
+            assertEquals(6, repository.observeCoreWords().first().size)
+        }
+        val old = repository.observeCoreWords().first().first()
+        repository.saveContents(listOf(CardWithImages(template.copy(label = "Uusi"), emptyList()),
+            old.copy(card = old.card.copy(isCoreWord = false))), emptyList())
+        assertEquals(6, repository.observeCoreWords().first().size)
+        assertFalse(repository.observeCard(old.card.id).first()!!.card.isCoreWord)
+        try {
+            repository.updateCard(old.card)
+            fail("Seitsemäs ydinsana kiinnitettiin.")
+        } catch (_: IllegalArgumentException) {
+            assertFalse(repository.observeCard(old.card.id).first()!!.card.isCoreWord)
+        }
+    }
+
+    @Test
     fun vsdPageAndHotspotsAreAtomicOrderedAndUndoable() = runBlocking {
         val scene = FolderWithImages(folder(parent = 1).copy(pageType = "VSD", vsdBgPath = "images/scene.jpg"), emptyList())
         val result = repository.saveVsdPage(scene, listOf(

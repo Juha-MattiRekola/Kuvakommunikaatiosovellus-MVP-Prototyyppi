@@ -26,6 +26,67 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class UsageViewModelTest {
+    @Test fun `sixth core word participates in scanning`() = runTest(dispatcher) {
+        repository.extraCore.value = card.copy(card = card.card.copy(id = 900, isCoreWord = true))
+        repository.settings.value = AppSettings(scanModeEnabled = true, scanMethod = ScanMethod.MANUAL)
+        runCurrent()
+        vm.setUsageVisible(true); runCurrent()
+        assertEquals(6, vm.uiState.value.coreWords.size)
+        assertTrue("core:900" in vm.scanController.state.value.targets)
+    }
+
+    @Test fun `folder syllable overlay survives navigation and entire speech`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(wordSupportMode = WordSupportMode.SYLLABLES, doubleTapBlockMs = 0)
+        runCurrent()
+        val folder = vm.uiState.value.folders.first()
+        audio.state.value = AudioFeedbackState(isSpeaking = true)
+        assertTrue(vm.accessibleFolder(folder)); runCurrent()
+        assertEquals(folder.folder.id, vm.uiState.value.currentFolderId)
+        assertEquals(folder.folder.title, vm.uiState.value.enlargedCard?.card?.label)
+        assertTrue(vm.uiState.value.wordForms.syllables.isNotBlank())
+        advanceTimeBy(5000); runCurrent()
+        assertNotNull(vm.uiState.value.enlargedCard)
+        audio.state.value = AudioFeedbackState(isSpeaking = false); runCurrent()
+        assertNull(vm.uiState.value.enlargedCard)
+    }
+
+    @Test fun `target hotspot keeps syllable overlay above new folder`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(wordSupportMode = WordSupportMode.SYLLABLES, doubleTapBlockMs = 0)
+        repository.hotspots.value = listOf(VsdHotspotEntity(
+            id = 81, folderId = 1, targetId = 2, label = "Ruokaan", coordsJson = "[0,0,1,1]"))
+        runCurrent()
+        audio.state.value = AudioFeedbackState(isSpeaking = true)
+        vm.accessibleHotspot(vm.uiState.value.hotspots.single()); runCurrent()
+        assertEquals(2L, vm.uiState.value.currentFolderId)
+        assertEquals("Ruokaan", vm.uiState.value.enlargedCard?.card?.label)
+        advanceTimeBy(5000); runCurrent()
+        assertNotNull(vm.uiState.value.enlargedCard)
+        vm.accessibleCard(card); runCurrent()
+        assertEquals(card, vm.uiState.value.enlargedCard)
+        advanceTimeBy(20000); runCurrent()
+        assertNull(vm.uiState.value.enlargedCard)
+    }
+
+    @Test fun `hotspot thumbnail stays paired with message and hidden bar queues nothing`() = runTest(dispatcher) {
+        repository.vsdFolderId = 2
+        repository.settings.value = AppSettings(doubleTapBlockMs = 0)
+        repository.hotspots.value = listOf(VsdHotspotEntity(
+            id = 87, folderId = 2, label = "Maito", coordsJson = "[0.1,0.2,0.3,0.4]"))
+        runCurrent()
+        vm.openFolder(2); runCurrent()
+        vm.accessibleHotspot(vm.uiState.value.hotspots.single()); runCurrent()
+        assertEquals("icon:home", vm.uiState.value.messageItems.single().thumbnail?.imagePath)
+        vm.accessibleCard(card); runCurrent()
+        assertNull(vm.uiState.value.messageItems.last().thumbnail)
+        vm.removeLastMessageCard()
+        assertNotNull(vm.uiState.value.messageItems.single().thumbnail)
+        vm.clearMessageBar()
+        repository.settings.value = AppSettings(showMessageBar = false, doubleTapBlockMs = 0); runCurrent()
+        vm.accessibleHotspot(vm.uiState.value.hotspots.single()); runCurrent()
+        assertTrue(vm.uiState.value.messageItems.isEmpty())
+        assertEquals(2, audio.spokenCards.count { it.label == "Maito" })
+    }
+
     private val dispatcher = StandardTestDispatcher()
     private val store = ViewModelStore()
     private val repository = FakeRepository()
@@ -416,6 +477,7 @@ class UsageViewModelTest {
     }
 
     private class FakeRepository : UsageRepository {
+        val extraCore = MutableStateFlow<CardWithImages?>(null)
         var vsdFolderId: Long? = null
         val hotspots = MutableStateFlow(emptyList<VsdHotspotEntity>())
         override fun observeHotspots(folderId: Long) = hotspots.map { rows ->
@@ -433,7 +495,7 @@ class UsageViewModelTest {
         })
         override fun observeFolderCards(folderId: Long) =
             flowOf(cards.filter { it.card.folderId == folderId && !it.card.isCoreWord })
-        override fun observeCoreWords() = flowOf(cards.filter { it.card.isCoreWord })
+        override fun observeCoreWords() = extraCore.map { cards.filter { it.card.isCoreWord } + listOfNotNull(it) }
     }
 
     private class FakeAudio : AudioFeedback {

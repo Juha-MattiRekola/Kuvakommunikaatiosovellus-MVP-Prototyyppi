@@ -2,15 +2,8 @@ package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.vsd
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -25,17 +18,6 @@ import kotlinx.coroutines.launch
 @Composable
 fun VsdUsageView(state: UsageUiState, vm: UsageViewModel, modifier: Modifier = Modifier) {
     Column(modifier) {
-        if (state.canGoBack) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalButton(vm::goBack,
-                Modifier.heightIn(min = 56.dp).scanHighlight(state.scanKey == "back")
-                    .semantics { contentDescription = "Takaisin edelliseen kansioon" },
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(28.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Takaisin", style = MaterialTheme.typography.titleMedium)
-            }
-        }
         VsdScene(state.currentFolder?.folder?.vsdBgPath, state.hotspots,
             Modifier.weight(1f).fillMaxWidth(),
             highlightedId = state.scanKey?.removePrefix("hotspot:")?.toLongOrNull(),

@@ -4,6 +4,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VsdGeometryTest {
+    @Test fun thumbnailBoundsIncludeMarginAndClampAllShapes() {
+        val box = VsdGeometry.thumbnailBounds(VsdHotspotCoords.Rectangle(.1f, .2f, .3f, .4f), 400f, 200f)
+        assertEquals(.03f, box.x, .00001f)
+        assertEquals(.13f, box.y, .00001f)
+        assertEquals(.44f, box.width, .00001f)
+        assertEquals(.54f, box.height, .00001f)
+        val circle = VsdGeometry.thumbnailBounds(VsdHotspotCoords.Circle(.5f, .5f, .2f), 400f, 200f, 0f)
+        assertEquals(.4f, circle.x, .00001f)
+        assertEquals(.3f, circle.y, .00001f)
+        assertEquals(.2f, circle.width, .00001f)
+        assertEquals(.4f, circle.height, .00001f)
+        val polygon = VsdHotspotCoords.Freeform(listOf(VsdPoint(0f, 0f), VsdPoint(1f, 0f), VsdPoint(1f, 1f)))
+        listOf(polygon, VsdHotspotCoords.Rectangle(0f, 0f, 1f, 1f)).forEach {
+            assertEquals(VsdImageRect(0f, 0f, 1f, 1f), VsdGeometry.thumbnailBounds(it, 200f, 400f))
+        }
+    }
+
     private val rectangle = VsdHotspotCoords.Rectangle(.1f, .2f, .3f, .4f)
     private val circle = VsdHotspotCoords.Circle(.5f, .5f, .2f)
     private val polygon = VsdHotspotCoords.Freeform(listOf(

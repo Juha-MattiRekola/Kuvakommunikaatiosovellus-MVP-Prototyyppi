@@ -5,6 +5,7 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.Ed
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.audio.AudioFeedbackState
 
 enum class SettingsOperation { PREVIEW, EXPORT, RESTORE, STOP_AUDIO }
+enum class SavedTimeField { DURATION, UNTIL_TIME }
 
 data class SettingsUiState(
     val settings: AppSettings = AppSettings(),
@@ -16,6 +17,7 @@ data class SettingsUiState(
     val pinInput: String = "",
     val pinError: String? = null,
     val timeError: String? = null,
+    val savedTimeField: SavedTimeField? = null,
     val message: String? = null,
     val error: String? = null,
 ) {

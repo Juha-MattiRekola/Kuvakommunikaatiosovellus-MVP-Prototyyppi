@@ -12,6 +12,8 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.U
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordForms
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordFormsParser
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.FinnishSyllabifier
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdGeometry
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvakorttiEntity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.audio.AudioFeedback
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.audio.asFeedbackCard
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.InputPolicy
@@ -78,7 +80,7 @@ class UsageViewModel(
                     if (s.canGoBack) add("back")
                     if (s.settings.scanIncludeNavigation) {
                         add("home"); add("categories")
-                        addAll(s.coreWords.take(5).map { "core:${it.card.id}" })
+                        addAll(s.coreWords.take(6).map { "core:${it.card.id}" })
                         if (s.settings.showMessageBar) {
                             if (s.messageBarCards.isNotEmpty()) addAll(listOf("sentence", "removeLast", "clearMessage"))
                             add("flipMessage")
@@ -181,12 +183,18 @@ class UsageViewModel(
     fun releaseFolder(pointerId: Long, folder: FolderWithImages, held: Boolean = false) =
         activate(pointerId, held) {
             openFolder(folder.folder.id)
-            haptic(uiState.value.settings)
             val settings = uiState.value.settings
-            if (settings.speakOnCardTap) {
-                if (settings.wordSupportMode == WordSupportMode.SYLLABLES) {
+            if (settings.wordSupportMode == WordSupportMode.SYLLABLES) {
+                val feedback = CardWithImages(KuvakorttiEntity(id = -folder.folder.id,
+                    folderId = folder.folder.id, label = folder.folder.title,
+                    bgColor = folder.folder.bgColor, borderColor = folder.folder.textColor,
+                    textColor = folder.folder.textColor), folder.images)
+                selectCard(feedback, addToMessage = false) {
                     audio.speakFolderWithSyllables(folder.folder)
-                } else audio.speakFolder(folder.folder)
+                }
+            } else {
+                haptic(settings)
+                if (settings.speakOnCardTap) audio.speakFolder(folder.folder)
             }
         }
 
@@ -196,9 +204,12 @@ class UsageViewModel(
     fun releaseHotspot(pointerId: Long, hotspot: VsdHotspotEntity, held: Boolean = false) =
         activate(pointerId, held) {
             val active = uiState.value.hotspots.firstOrNull { it.id == hotspot.id } ?: return@activate
+            val thumbnail = uiState.value.currentFolder?.folder?.vsdBgPath?.let {
+                VsdThumbnail(it, VsdGeometry.decode(active.shapeType, active.coordsJson))
+            }
             active.targetId?.let { openFolder(it) }
             selectCard(CardWithImages(active.asFeedbackCard(), emptyList()),
-                addToMessage = active.targetId == null && active.label.isNotBlank())
+                addToMessage = active.targetId == null && active.label.isNotBlank(), thumbnail = thumbnail)
         }
 
     fun accessibleHotspot(hotspot: VsdHotspotEntity) = accessible { releaseHotspot(it, hotspot) }
@@ -234,6 +245,8 @@ class UsageViewModel(
                 report("Äänen toistaminen epäonnistui.", error)
             } catch (error: IllegalStateException) {
                 report("Valinta epäonnistui.", error)
+            } catch (error: IllegalArgumentException) {
+                report("Valinnan tiedot ovat virheelliset.", error)
             } finally {
                 inputGuard.finishActivation()
             }
@@ -241,7 +254,9 @@ class UsageViewModel(
         return true
     }
 
-    private suspend fun selectCard(card: CardWithImages, preserveForms: Boolean = false, addToMessage: Boolean = true) {
+    private suspend fun selectCard(card: CardWithImages, preserveForms: Boolean = false,
+        addToMessage: Boolean = true, thumbnail: VsdThumbnail? = null,
+        syllablePlayback: (suspend () -> Unit)? = null) {
         val settings = uiState.value.settings
         var syllableCount = 0
         val forms = try {
@@ -257,7 +272,8 @@ class UsageViewModel(
         }
         mutableState.update {
             it.copy(
-                messageBarCards = if (settings.showMessageBar && addToMessage) it.messageBarCards + card else it.messageBarCards,
+                messageItems = if (settings.showMessageBar && addToMessage)
+                    it.messageItems + MessageItem(card, thumbnail) else it.messageItems,
                 supportedCard = if (preserveForms) it.supportedCard else card,
                 wordForms = if (preserveForms) it.wordForms else forms,
             )
@@ -270,19 +286,21 @@ class UsageViewModel(
             EnlargeSpeed.OFF -> 0L
         }
         val syllableSpeech = settings.wordSupportMode == WordSupportMode.SYLLABLES && settings.speakOnCardTap
-        val duration = if (baseDuration > 0 && syllableSpeech) syllableEnlargeDurationMs(baseDuration, syllableCount)
+        val duration = if (baseDuration > 0 && syllableSpeech)
+            syllableEnlargeDurationMs(baseDuration, syllableCount).coerceAtMost(MAX_SYLLABLE_WAIT_MS)
             else baseDuration
         mutableState.update { it.copy(enlargedCard = card.takeIf { duration > 0 }) }
         if (duration > 0) enlargement = viewModelScope.launch {
             delay(duration)
             // Tavutettu puhe voi kestää laskettua pidempään; kortti pysyy näkyvissä puheen loppuun.
-            if (syllableSpeech) withTimeoutOrNull(MAX_SYLLABLE_WAIT_MS) { audio.state.first { !it.isSpeaking } }
+            if (syllableSpeech && duration < MAX_SYLLABLE_WAIT_MS)
+                withTimeoutOrNull(MAX_SYLLABLE_WAIT_MS - duration) { audio.state.first { !it.isSpeaking } }
             mutableState.update { it.copy(enlargedCard = null) }
         }
         haptic(settings)
         if (settings.speakOnCardTap) {
             if (settings.wordSupportMode == WordSupportMode.SYLLABLES) {
-                audio.speakCardWithSyllables(card.card)
+                if (syllablePlayback != null) syllablePlayback() else audio.speakCardWithSyllables(card.card)
             } else audio.speakCard(card.card)
         }
     }
@@ -312,8 +330,8 @@ class UsageViewModel(
         folderId.value = id
     }
 
-    fun removeLastMessageCard() = mutableState.update { it.copy(messageBarCards = it.messageBarCards.dropLast(1)) }
-    fun clearMessageBar() = mutableState.update { it.copy(messageBarCards = emptyList()) }
+    fun removeLastMessageCard() = mutableState.update { it.copy(messageItems = it.messageItems.dropLast(1)) }
+    fun clearMessageBar() = mutableState.update { it.copy(messageItems = emptyList()) }
     fun flipMessageBar() = mutableState.update { it.copy(isMessageFlipped = !it.isMessageFlipped) }
 
     fun speakSentence() {
@@ -336,7 +354,7 @@ class UsageViewModel(
         resetInput()
         enlargement?.cancel()
         mutableState.update {
-            it.copy(messageBarCards = emptyList(), isMessageFlipped = false,
+            it.copy(messageItems = emptyList(), isMessageFlipped = false,
                 supportedCard = null, wordForms = WordForms(), enlargedCard = null, errorMessage = null,
                 categoriesVisible = false)
         }

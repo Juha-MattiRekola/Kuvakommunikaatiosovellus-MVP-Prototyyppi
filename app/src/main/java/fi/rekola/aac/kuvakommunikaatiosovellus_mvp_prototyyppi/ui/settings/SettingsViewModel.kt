@@ -13,7 +13,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,6 +42,7 @@ class SettingsViewModel(
     private val commands = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     private var protectionRevision = 0
     private var writeFailureRevision = 0
+    private var timeFeedbackJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -137,17 +140,21 @@ class SettingsViewModel(
 
     fun saveDuration(minutes: String) {
         if (!uiState.value.canEdit) return
+        clearTimeFeedback()
         val value = minutes.toIntOrNull()
         if (value == null || value !in 1..1440) {
             mutableState.update { it.copy(timeError = "Anna aika väliltä 1–1440 minuuttia.") }
             return
         }
         mutableState.update { it.copy(timeError = null) }
-        enqueueWrite({ it.copy(keepScreenOnMinutes = value) })
+        enqueueWrite({ it.copy(keepScreenOnMinutes = value) }) {
+            showTimeFeedback(SavedTimeField.DURATION)
+        }
     }
 
     fun saveUntilTime(hour: String, minute: String) {
         if (!uiState.value.canEdit) return
+        clearTimeFeedback()
         val h = hour.toIntOrNull()
         val m = minute.toIntOrNull()
         if (h == null || m == null || h !in 0..23 || m !in 0..59) {
@@ -155,7 +162,23 @@ class SettingsViewModel(
             return
         }
         mutableState.update { it.copy(timeError = null) }
-        enqueueWrite({ it.copy(keepScreenOnUntilHour = h, keepScreenOnUntilMinute = m) })
+        enqueueWrite({ it.copy(keepScreenOnUntilHour = h, keepScreenOnUntilMinute = m) }) {
+            showTimeFeedback(SavedTimeField.UNTIL_TIME)
+        }
+    }
+
+    private fun clearTimeFeedback() {
+        timeFeedbackJob?.cancel()
+        mutableState.update { it.copy(savedTimeField = null) }
+    }
+
+    private fun showTimeFeedback(field: SavedTimeField) {
+        clearTimeFeedback()
+        mutableState.update { it.copy(savedTimeField = field) }
+        timeFeedbackJob = viewModelScope.launch {
+            delay(900)
+            mutableState.update { it.copy(savedTimeField = null) }
+        }
     }
 
     fun previewAudio() = runOperation(SettingsOperation.PREVIEW) {

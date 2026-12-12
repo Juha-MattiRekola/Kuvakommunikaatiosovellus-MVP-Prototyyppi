@@ -47,6 +47,18 @@ sealed interface VsdHotspotCoords {
 }
 
 object VsdGeometry {
+    fun thumbnailBounds(coords: VsdHotspotCoords, imageWidth: Float, imageHeight: Float,
+        margin: Float = .07f): VsdImageRect {
+        require(imageWidth.isFinite() && imageHeight.isFinite() && imageWidth > 0 && imageHeight > 0)
+        require(margin.isFinite() && margin in 0f..1f)
+        val bounds = bounds(coords, VsdImageRect(0f, 0f, imageWidth, imageHeight))
+        val left = (bounds.x / imageWidth - margin).coerceIn(0f, 1f)
+        val top = (bounds.y / imageHeight - margin).coerceIn(0f, 1f)
+        val right = ((bounds.x + bounds.width) / imageWidth + margin).coerceIn(left, 1f)
+        val bottom = ((bounds.y + bounds.height) / imageHeight + margin).coerceIn(top, 1f)
+        return VsdImageRect(left, top, right - left, bottom - top)
+    }
+
     fun fit(imageWidth: Float, imageHeight: Float, viewWidth: Float, viewHeight: Float): VsdImageRect {
         require(listOf(imageWidth, imageHeight, viewWidth, viewHeight).all { it.isFinite() && it > 0 }) {
             "Kuvan ja näkymän koon on oltava positiivinen."

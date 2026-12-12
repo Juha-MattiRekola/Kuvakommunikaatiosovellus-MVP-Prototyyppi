@@ -46,6 +46,7 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.
 import kotlin.math.max
 import kotlin.math.min
 import kotlinx.coroutines.withContext
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.HoldGesturePolicy
 
 data class AacActivation(
     val begin: (Long) -> Boolean,
@@ -55,12 +56,13 @@ data class AacActivation(
     val hold: (Long) -> Unit = release,
 )
 
-private suspend fun AwaitPointerEventScope.waitForTileRelease(down: PointerInputChange): PointerInputChange? {
+private suspend fun AwaitPointerEventScope.waitForTileRelease(down: PointerInputChange,
+    holding: Boolean = false): PointerInputChange? {
     while (true) {
         val event = awaitPointerEvent()
         val pointer = event.changes.firstOrNull { it.id == down.id } ?: return null
-        if (pointer.isConsumed || pointer.isOutOfBounds(size, Size.Zero) ||
-            (pointer.position - down.position).getDistance() > viewConfiguration.touchSlop
+        if (HoldGesturePolicy.shouldCancel(!pointer.isOutOfBounds(size, Size.Zero), pointer.isConsumed) ||
+            (!holding && (pointer.position - down.position).getDistance() > viewConfiguration.touchSlop)
         ) return null
         if (!pointer.pressed) return pointer
         if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.isConsumed }) return null
@@ -225,7 +227,7 @@ private fun AacTile(
                         var activated = false
                         val up = if (accepted && minPressDurationMs > 0) {
                             try {
-                                withTimeout(minPressDurationMs) { waitForTileRelease(down) }
+                                withTimeout(minPressDurationMs) { waitForTileRelease(down, holding = true) }
                             } catch (_: PointerEventTimeoutCancellationException) {
                                 holdCompleted = true
                                 callbacks.hold(down.id.value)

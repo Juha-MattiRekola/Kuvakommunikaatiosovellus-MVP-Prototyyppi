@@ -49,11 +49,13 @@ class FinnishSyllabifierTest {
     }
 
     @Test fun `speech text never sends abbreviation-like syllables or punctuation to TTS`() {
-        assertEquals("ko\u00AD", FinnishSyllabifier.speechText("ko"))
-        assertEquals("ko\u00AD", FinnishSyllabifier.speechText("-ko."))
-        assertEquals("tois", FinnishSyllabifier.speechText("Tois-"))
-        assertEquals("tai", FinnishSyllabifier.speechText("tai"))
+        assertEquals("koh", TtsSyllablePronunciationSanitizer.sanitize("ko"))
+        assertEquals("koh", TtsSyllablePronunciationSanitizer.sanitize("-ko."))
+        assertEquals("tois", TtsSyllablePronunciationSanitizer.sanitize("Tois-"))
+        assertEquals("tai", TtsSyllablePronunciationSanitizer.sanitize("tai"))
         val syllables = FinnishSyllabifier.syllabify("Toistaisitko uudelleen").flatten()
-        assertTrue(syllables.map(FinnishSyllabifier::speechText).none { it.contains('.') || it.contains('-') })
+        assertTrue(syllables.map(TtsSyllablePronunciationSanitizer::sanitize).none {
+            it.contains('.') || it.contains('-') || it.contains('\u00AD')
+        })
     }
 }

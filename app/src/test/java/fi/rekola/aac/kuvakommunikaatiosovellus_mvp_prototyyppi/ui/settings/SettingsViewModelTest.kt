@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -92,6 +93,48 @@ class SettingsViewModelTest {
         runCurrent()
         assertEquals(5, vm.uiState.value.settings.portraitColumns)
         assertTrue(vm.uiState.value.audioState.finnishVoiceAvailable)
+    }
+
+    @Test fun `duration feedback waits for persistence and lasts 900 milliseconds`() = runTest(dispatcher) {
+        runCurrent()
+        writeGate = CompletableDeferred()
+        vm.saveDuration("15")
+        runCurrent()
+        assertNull(vm.uiState.value.savedTimeField)
+        assertEquals(30, settings.value.keepScreenOnMinutes)
+        writeGate!!.complete(Unit)
+        runCurrent()
+        assertEquals(15, settings.value.keepScreenOnMinutes)
+        assertEquals(SavedTimeField.DURATION, vm.uiState.value.savedTimeField)
+        advanceTimeBy(899)
+        runCurrent()
+        assertEquals(SavedTimeField.DURATION, vm.uiState.value.savedTimeField)
+        advanceTimeBy(1)
+        runCurrent()
+        assertNull(vm.uiState.value.savedTimeField)
+    }
+
+    @Test fun `clock feedback follows successful persistence and failures never show saved`() = runTest(dispatcher) {
+        runCurrent()
+        vm.saveUntilTime("23", "45")
+        runCurrent()
+        assertEquals(23, settings.value.keepScreenOnUntilHour)
+        assertEquals(45, settings.value.keepScreenOnUntilMinute)
+        assertEquals(SavedTimeField.UNTIL_TIME, vm.uiState.value.savedTimeField)
+        writeError = IOException()
+        vm.saveUntilTime("22", "30")
+        runCurrent()
+        assertNull(vm.uiState.value.savedTimeField)
+        assertNotNull(vm.uiState.value.error)
+        vm.saveDuration("10")
+        runCurrent()
+        assertNull(vm.uiState.value.savedTimeField)
+        assertEquals(30, settings.value.keepScreenOnMinutes)
+        writeError = null
+        vm.saveUntilTime("24", "00")
+        runCurrent()
+        assertNull(vm.uiState.value.savedTimeField)
+        assertNotNull(vm.uiState.value.timeError)
     }
 
     @Test fun `changed numeric settings are checked before the writer can persist them`() = runTest(dispatcher) {

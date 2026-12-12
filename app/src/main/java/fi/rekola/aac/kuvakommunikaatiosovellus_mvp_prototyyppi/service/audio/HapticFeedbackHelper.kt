@@ -7,6 +7,7 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.util.Log
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.AppSettings
 
 class HapticFeedbackHelper(context: Context) {
@@ -22,30 +23,45 @@ class HapticFeedbackHelper(context: Context) {
 
     fun perform(settings: AppSettings) {
         if (!settings.hapticFeedbackEnabled) return
-        val target = vibrator?.takeIf { it.hasVibrator() } ?: return
-        // Samsungin laitteet vaimentavat lyhyen oletusvärinän ja kosketusluokan palautteen; käytetään
-        // selkeää 45 ms värinää täydellä voimakkuudella ja saavutettavuuskäytön ominaisuuksia.
-        val amplitude = if (target.hasAmplitudeControl()) 255 else VibrationEffect.DEFAULT_AMPLITUDE
-        val effect = VibrationEffect.createOneShot(45, amplitude)
         try {
+            val target = vibrator?.takeIf { it.hasVibrator() } ?: return
+            val amplitude = if (target.hasAmplitudeControl()) 255 else VibrationEffect.DEFAULT_AMPLITUDE
+            val effect = VibrationEffect.createOneShot(45, amplitude)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                target.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ACCESSIBILITY))
+                target.vibrate(effect, VibrationAttributes.Builder()
+                    .setUsage(VibrationAttributes.USAGE_ACCESSIBILITY).build())
             } else {
                 @Suppress("DEPRECATION")
                 target.vibrate(
                     effect,
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build(),
                 )
             }
-        } catch (_: SecurityException) {
-            target.vibrate(effect)
+        } catch (error: SecurityException) {
+            report(error)
+        } catch (error: IllegalArgumentException) {
+            report(error)
+        } catch (error: IllegalStateException) {
+            report(error)
         }
     }
 
     fun release() {
-        vibrator?.cancel()
+        try {
+            vibrator?.cancel()
+        } catch (error: SecurityException) {
+            report(error)
+        } catch (error: IllegalArgumentException) {
+            report(error)
+        } catch (error: IllegalStateException) {
+            report(error)
+        }
+    }
+
+    private fun report(error: Exception) {
+        Log.e("HapticFeedbackHelper", "Värinäpalaute epäonnistui.", error)
     }
 }

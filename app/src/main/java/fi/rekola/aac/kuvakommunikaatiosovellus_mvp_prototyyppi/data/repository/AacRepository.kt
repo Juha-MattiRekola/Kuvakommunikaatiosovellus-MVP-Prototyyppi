@@ -53,6 +53,9 @@ class AacRepository(
     }
 
     override suspend fun replaceContents(contents: BackupContents, beforeCommit: suspend () -> Unit) {
+        require(contents.cards.count { it.isCoreWord && !it.isDeleted } <= CoreWordPolicy.LIMIT) {
+            CoreWordPolicy.LIMIT_MESSAGE
+        }
         val orderedFolders = contents.parentFirstFolders()
         transaction {
             hotspots.deleteAll()
@@ -123,6 +126,7 @@ class AacRepository(
     suspend fun insertCard(card: KuvakorttiEntity): Long = transaction {
         require(!card.isDeleted) { "Uusi kuvakortti ei voi olla poistettu." }
         requireActiveFolder(card.folderId)
+        requireCoreCapacity(card)
         cards.insert(card)
     }
 
@@ -130,6 +134,7 @@ class AacRepository(
         val previous = requireNotNull(cards.getById(card.id)) { "Kuvakorttia ei löydy." }
         require(previous.isDeleted == card.isDeleted) { "Käytä poistamiseen ja palauttamiseen omia toimintoja." }
         requireActiveFolder(card.folderId)
+        requireCoreCapacity(card)
         check(cards.update(card) == 1) { "Kuvakortin tallentaminen epäonnistui." }
     }
 
@@ -201,6 +206,7 @@ class AacRepository(
         snapshot.cardIds.forEach { id ->
             val card = requireNotNull(cards.getById(id)) { "Palautettavaa kuvakorttia ei löydy." }
             requireActiveFolder(card.folderId)
+            requireCoreCapacity(card.copy(isDeleted = false))
             check(cards.restore(id) == 1) { "Kuvakortin palauttaminen epäonnistui." }
         }
         snapshot.hotspotIds.forEach { id ->
@@ -292,6 +298,13 @@ class AacRepository(
         cards: List<CardWithImages>,
         folders: List<FolderWithImages>,
     ): Set<String> = removingMedia {
+        val editedIds = cards.map { it.card.id }.filter { it != 0L }.toSet()
+        val existingCore = this.cards.exportActive().count { it.isCoreWord && it.id !in editedIds }
+        require(existingCore + cards.count { it.card.isCoreWord && !it.card.isDeleted } <= CoreWordPolicy.LIMIT) {
+            CoreWordPolicy.LIMIT_MESSAGE
+        }
+        // Apply removals first so a full core bar can exchange cards in one transaction.
+        cards.filter { it.card.id != 0L && !it.card.isCoreWord }.forEach { updateCard(it.card) }
         folders.forEach { row ->
             require(row.folder.title.isNotBlank()) { "Kirjoita kansion nimi." }
             val id = if (row.folder.id == 0L) insertFolder(row.folder) else {
@@ -350,6 +363,13 @@ class AacRepository(
         val card = requireNotNull(cards.getById(id)) { "Kuvakorttia ei löydy." }
         require(!card.isDeleted) { "Kuvakortti on poistettu." }
         requireActiveFolder(card.folderId)
+    }
+
+    private suspend fun requireCoreCapacity(card: KuvakorttiEntity) {
+        if (card.isCoreWord && !card.isDeleted) {
+            val others = cards.exportActive().count { it.isCoreWord && it.id != card.id }
+            require(CoreWordPolicy.canToggle(false, others)) { CoreWordPolicy.LIMIT_MESSAGE }
+        }
     }
 
     private suspend fun requireActiveImageOwner(image: KuvaresurssiEntity) {

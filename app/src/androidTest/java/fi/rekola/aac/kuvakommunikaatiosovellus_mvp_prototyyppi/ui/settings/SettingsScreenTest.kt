@@ -47,7 +47,8 @@ class SettingsScreenTest {
     @Test fun finnishSemanticsLargeTargetsAndControlsPersistThroughBack() {
         compose.onNodeWithText("Näkymä ja asettelu")
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        compose.onAllNodesWithText("Takaisin", substring = false).onFirst()
+        compose.onAllNodesWithText("Takaisin", substring = false).assertCountEquals(1)
+        compose.onNodeWithText("Takaisin", substring = false).assertIsDisplayed()
             .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(52.dp)
         compose.onNodeWithText("Näytä viestipalkki").performScrollTo()
             .assertIsToggleable().assertIsOn()
@@ -105,6 +106,11 @@ class SettingsScreenTest {
     }
 
     @Test fun durationAndClockRejectInvalidNumbersAndBackupDisclosesUnencryptedPin() {
+        compose.onNodeWithText("Lepotilan esto pitää näytön päällä vähintään valitun ajan. " +
+            "Jos puhelimen oma näytön aikakatkaisu on pidempi, puhelimen asetus on voimassa pidempään.")
+            .performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Avaa puhelimen näyttöasetukset").performScrollTo()
+            .assertHeightIsAtLeast(52.dp)
         compose.onNodeWithText("Aikajakso", substring = false).performScrollTo().performClick()
         val duration = compose.onNodeWithText("Aika minuutteina (1–1440)")
         replaceNumber(duration, "0")
@@ -133,10 +139,18 @@ class SettingsScreenTest {
             .performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Tallenna varmuuskopio (ZIP)").performScrollTo()
             .assertHeightIsAtLeast(52.dp).assertWidthIsAtLeast(48.dp)
+        compose.onNodeWithText("Takaisin", substring = false).assertIsDisplayed()
+        compose.onAllNodesWithText("Takaisin", substring = false).assertCountEquals(1)
+    }
+
+    @Test fun vibrationSettingsButtonHasExactFinnishLabelAndLargeTarget() {
+        compose.onNodeWithText("Avaa laitteen värinäasetukset").performScrollTo()
+            .assertIsDisplayed().assertHeightIsAtLeast(52.dp)
+        compose.onNodeWithText("Takaisin", substring = false).assertIsDisplayed()
     }
 
     private fun backToEditor() {
-        compose.onAllNodesWithText("Takaisin", substring = false).onFirst().performScrollTo().performClick()
+        compose.onNodeWithText("Takaisin", substring = false).performClick()
         compose.onNodeWithText("Muokkaustila", substring = false).assertIsDisplayed()
     }
 

@@ -3,6 +3,7 @@ package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.audio
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KansioEntity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvakorttiEntity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.FinnishSyllabifier
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.TtsSyllablePronunciationSanitizer
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordFormsParser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -72,7 +73,7 @@ internal suspend fun playWithSyllables(
         if (wordIndex > 0) silence(320)
         syllables.forEachIndexed { syllableIndex, syllable ->
             if (syllableIndex > 0) silence(210)
-            speak(syllable)
+            speak(TtsSyllablePronunciationSanitizer.sanitize(syllable))
         }
     }
 }

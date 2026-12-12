@@ -6,7 +6,11 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.CardWithImages
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.FolderWithImages
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordForms
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdHotspotCoords
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.audio.AudioFeedbackState
+
+data class VsdThumbnail(val imagePath: String, val coords: VsdHotspotCoords)
+data class MessageItem(val card: CardWithImages, val thumbnail: VsdThumbnail? = null)
 
 data class UsageUiState(
     val hotspots: List<VsdHotspotEntity> = emptyList(),
@@ -22,13 +26,14 @@ data class UsageUiState(
     val allFolders: List<FolderWithImages> = emptyList(),
     val settings: AppSettings = AppSettings(),
     val audioState: AudioFeedbackState = AudioFeedbackState(),
-    val messageBarCards: List<CardWithImages> = emptyList(),
+    val messageItems: List<MessageItem> = emptyList(),
     val isMessageFlipped: Boolean = false,
     val enlargedCard: CardWithImages? = null,
     val supportedCard: CardWithImages? = null,
     val wordForms: WordForms = WordForms(),
     val errorMessage: String? = null,
 ) {
+    val messageBarCards: List<CardWithImages> get() = messageItems.map { it.card }
     val canGoBack: Boolean get() = currentFolderId != StarterVocabulary.ROOT_ID
     val isReady: Boolean get() = !isLoading && currentFolder != null
 }

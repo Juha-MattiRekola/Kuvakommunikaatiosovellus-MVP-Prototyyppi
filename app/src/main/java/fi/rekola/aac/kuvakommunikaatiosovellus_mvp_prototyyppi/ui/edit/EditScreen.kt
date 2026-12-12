@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
@@ -37,7 +38,7 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
         else if (state.canGoBack) vm.goBack()
         else vm.exit(onExit)
     }
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         Text("Muokkaustila", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleMedium)
         FlowRow(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -114,7 +115,7 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
                     },
             ) { Icon(Icons.Default.Add, "Lisää sisältöä") }
             if (state.canGoBack) FloatingActionButton(vm::goBack, Modifier.align(Alignment.BottomEnd).padding(12.dp)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Takaisin edelliseen kansioon")
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Takaisin edelliseen kansioon", Modifier.size(32.dp))
             }
             if (move) AlertDialog(onDismissRequest = { move = false }, title = { Text("Siirrä lisää-painiketta") },
                 text = {
@@ -174,5 +175,19 @@ internal fun EditButton(
         Icon(icon, null, Modifier.size(24.dp))
         Spacer(Modifier.width(6.dp))
         Text(label, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+internal fun RecordingButton(recording: Boolean, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val input = rememberEditorInput()
+    Button({ input.dismiss(); onClick() }, modifier.heightIn(min = 56.dp), enabled = enabled,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (recording) Color(0xFFC62828) else Color(0xFF1B7A3D),
+            contentColor = Color.White),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+        Icon(if (recording) Icons.Default.Stop else Icons.Default.Mic, null, Modifier.size(24.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(if (recording) "Pysäytä nauhoitus" else "Nauhoita oma ääni", textAlign = TextAlign.Center)
     }
 }

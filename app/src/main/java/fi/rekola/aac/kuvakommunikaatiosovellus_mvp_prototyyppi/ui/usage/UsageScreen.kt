@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
@@ -37,6 +38,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.NavBarPosition
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.EnlargeSpeed
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.WordSupportMode
@@ -85,8 +88,12 @@ fun UsageScreen(
             if (!landscape || !state.settings.showMessageBar) Row(
                 Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(state.currentFolder?.folder?.title ?: "Kuvaviestit",
-                    Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.titleMedium)
+                Text(state.currentFolder?.folder?.title ?: "Aloitussivu",
+                    Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 2.dp)
+                        .background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.small)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
                 if (!scanning) AacIconButton("Avaa aikuisen lukitus", Icons.Default.Lock, onClick = onRequestEdit)
             }
             if (state.settings.showMessageBar) MessageBar(state, viewModel, onRequestEdit.takeIf { landscape && !scanning })
@@ -121,6 +128,15 @@ fun UsageScreen(
                     }
                     if (state.isLoading) CircularProgressIndicator(Modifier.align(Alignment.Center)
                         .semantics { contentDescription = "Ladataan kuvia" })
+                    if (state.canGoBack) FloatingActionButton(
+                        onClick = viewModel::goBack,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(
+                            end = if (landscape && state.settings.showGridScrollArrows &&
+                                state.currentFolder?.folder?.pageType != "VSD") 68.dp else 12.dp,
+                            bottom = if (!landscape && state.settings.showGridScrollArrows &&
+                                state.currentFolder?.folder?.pageType != "VSD") 68.dp else 12.dp,
+                        ).scanHighlight(state.scanKey == "back"),
+                    ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Takaisin edelliseen kansioon", Modifier.size(32.dp)) }
                     state.enlargedCard?.let { card ->
                         // Visuaalinen palaute ei peitä ruudukon kosketuksia eikä siirrä apuvälineen kohdistusta.
                         Box(
@@ -171,9 +187,15 @@ private fun CategoryPicker(state: UsageUiState, viewModel: UsageViewModel, onReq
     val scanning = state.settings.scanModeEnabled
     Box(modifier.heightIn(min = 200.dp)) {
        Column(Modifier.fillMaxSize()) {
-        Text("Valitse kansio", Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
-        TextButton({ viewModel.showCategories(false) },
-            Modifier.heightIn(min = 48.dp).scanHighlight(state.scanKey == "closeCategories")) { Text("Sulje kansiovalinta") }
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("Valitse kansio", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            Box(Modifier.scanHighlight(state.scanKey == "closeCategories")) {
+                AacIconButton("Sulje kansiovalinta", Icons.Default.Close, size = 52.dp, iconSize = 32.dp) {
+                    viewModel.showCategories(false)
+                }
+            }
+        }
         val categoryScroll = rememberLazyGridState()
         LaunchedEffect(state.scanKey, state.allFolders) {
             val index = state.allFolders.indexOfFirst { "category:${it.folder.id}" == state.scanKey }
@@ -323,13 +345,6 @@ private fun CommunicationGrid(
                     Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center,
                 ) { arrows() }
             }
-            if (state.canGoBack) FloatingActionButton(
-                onClick = vm::goBack,
-                modifier = Modifier.align(Alignment.BottomEnd).scanHighlight(state.scanKey == "back").padding(
-                    end = if (landscape && state.settings.showGridScrollArrows) 60.dp else 12.dp,
-                    bottom = if (!landscape && state.settings.showGridScrollArrows) 68.dp else 12.dp,
-                ),
-            ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Takaisin edelliseen kansioon") }
         }
     }
 }
@@ -338,7 +353,7 @@ private fun CommunicationGrid(
 private fun NavigationBar(state: UsageUiState, vm: UsageViewModel, vertical: Boolean, categories: () -> Unit) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val primaryLabels = setOf("kyllä", "ei")
-    val coreWords = state.coreWords.take(5)
+    val coreWords = state.coreWords.take(6)
     val primary = coreWords.filter { it.card.label.trim().lowercase() in primaryLabels }
         .ifEmpty { coreWords.take(2) }
     val extra = coreWords - primary.toSet()
@@ -353,7 +368,8 @@ private fun NavigationBar(state: UsageUiState, vm: UsageViewModel, vertical: Boo
                     contentPadding = PaddingValues(4.dp)) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(icon, null)
-                        Text(label, maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                        Text(label, maxLines = 1, style = MaterialTheme.typography.labelLarge,
+                            textAlign = TextAlign.Center)
                     }
                 }
             }
@@ -364,15 +380,11 @@ private fun NavigationBar(state: UsageUiState, vm: UsageViewModel, vertical: Boo
         val moreWords: @Composable (Modifier) -> Unit = { modifier ->
             var open by remember { mutableStateOf(false) }
             Box(modifier) {
-                FilledTonalButton(onClick = { open = true },
-                    modifier = Modifier.fillMaxSize().heightIn(min = 56.dp)
-                        .semantics { stateDescription = if (open) "Valikko auki" else "Valikko kiinni" },
-                    contentPadding = PaddingValues(4.dp)) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.Forum, null)
-                        Text("Muut sanat", maxLines = 1, style = MaterialTheme.typography.labelLarge)
-                    }
-                }
+                navButton("Muut", Icons.Default.Forum, "more",
+                    Modifier.fillMaxSize().semantics {
+                        contentDescription = "Muut sanat"
+                        stateDescription = if (open) "Valikko auki" else "Valikko kiinni"
+                    }) { open = true }
                 DropdownMenu(open, onDismissRequest = { open = false }) {
                     extra.forEach { card ->
                         DropdownMenuItem(
@@ -407,17 +419,30 @@ private fun NavigationBar(state: UsageUiState, vm: UsageViewModel, vertical: Boo
                     "Selaa ydinsanoja alaspäin", Icons.Default.KeyboardArrowDown, scroll.canScrollForward,
                 ) { scope.launch { scroll.animateScrollBy(scroll.viewportSize.toFloat()) } }
             }
-        } else Row(
-            Modifier.fillMaxWidth().height(entryHeight).padding(horizontal = 8.dp, vertical = 4.dp),
+        } else {
+          val scroll = rememberScrollState()
+          val density = LocalDensity.current
+          LaunchedEffect(state.scanKey, coreWords, inlineExtra) {
+              if (inlineExtra) {
+                  val keys = listOf("home", "categories") + (primary + extra).map { "core:${it.card.id}" }
+                  val index = keys.indexOf(state.scanKey)
+                  if (index >= 0) scroll.animateScrollTo(with(density) { (index * 102).dp.roundToPx() })
+              }
+          }
+          Row(
+            Modifier.fillMaxWidth().height(entryHeight)
+                .then(if (inlineExtra) Modifier.horizontalScroll(scroll) else Modifier)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val entry = Modifier.weight(1f).fillMaxHeight()
+            val entry = (if (inlineExtra) Modifier.width(96.dp) else Modifier.weight(1f)).fillMaxHeight()
             navButton("Koti", Icons.Default.Home, "home", entry, vm::goHome)
             navButton("Kansiot", Icons.Default.Category, "categories", entry, categories)
             primary.forEach { coreTile(it, entry) }
             if (inlineExtra) extra.forEach { coreTile(it, entry) }
             else if (extra.isNotEmpty()) moreWords(entry)
+          }
         }
     }
 }

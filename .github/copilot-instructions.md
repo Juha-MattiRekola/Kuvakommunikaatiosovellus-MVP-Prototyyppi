@@ -39,7 +39,7 @@ Noudata täsmälleen seuraavaa tietomallia:
     - Kansiot (kansion välilehtimuoto) ja kuvakortit (pyöristetty kortti) erottuvat visuaalisesti; kuvan mittasuhde 1:1.
     - Kolminkertainen palaute: hetkellinen suurennus (säädettävä nopeus), haptinen värinä, puhe/äänite äänifokuksella.
     - Asetuksista näytettävä/piilotettava viestipalkki: korttien ketjutus, koko lauseen toisto palkkia koskettamalla, viimeisimmän poisto, tyhjennys ja **180° kääntö** keskustelukumppanille.
-    - Navigaatio- ja ydinsanapalkki (sijainti asetettavissa: ala/ylä/vasen/oikea): koti, kuvallinen kategoriahaku, 4–5 ydinsanaa (esim. Kyllä, Ei, Tarvitsen apua, Tein virheen), kontekstitietoinen takaisin-painike alikansioissa.
+    - Navigaatio- ja ydinsanapalkki (sijainti asetettavissa: ala/ylä/vasen/oikea): koti, kuvallinen kategoriahaku, enintään 6 ydinsanaa (esim. Kyllä, Ei, Tarvitsen apua, Tein virheen), kontekstitietoinen kelluva takaisin-painike myös tilannekuvasivuilla.
 - **Muokkaustila:**
     - Kelluva `+`-painike uuden kansion/kortin luontiin (sisäinen symbolikirjasto, galleria, kamera + tarkistus + nipistys/raahauskohdistus).
     - Kortin muokkaus tuplapainalluksella, reaaliaikainen esikatselu, automaattitallennus takaisin-painikkeella, peruutus punaisella rastilla.

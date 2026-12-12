@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -30,6 +31,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -37,6 +39,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +47,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -60,6 +66,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.EditProtectionType
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.EnlargeSpeed
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.KeepScreenOnMode
@@ -79,6 +88,16 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = state.settings
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var hapticWarning by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(context, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) hapticWarning = readHapticWarning(context)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        hapticWarning = readHapticWarning(context)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val input = rememberEditorInput()
     val leaveSettings = {
         input.dismiss()
@@ -122,16 +141,21 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
             },
         )
     }
-    Scaffold { padding ->
+    Scaffold(
+        bottomBar = {
+            Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                SettingsButton("Takaisin", state.canGoBack, leaveSettings)
+            }
+        },
+    ) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).then(input.outsideTouchModifier())
-                .verticalScroll(rememberScrollState()).padding(16.dp),
+                .verticalScroll(rememberScrollState()).padding(16.dp).padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text("Asetukset", style = MaterialTheme.typography.headlineMedium,
                 modifier = Modifier.semantics { heading() })
-            SettingsButton("Takaisin", state.canGoBack, leaveSettings)
             Text("Muutokset tallentuvat automaattisesti. PIN-koodi ja ajat tallennetaan omilla painikkeilla.")
             if (state.isLoading) {
                 CircularProgressIndicator(Modifier.semantics { contentDescription = "Asetuksia ladataan" })
@@ -191,8 +215,16 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                     EnlargeSpeed.MEDIUM to "Keskinopea", EnlargeSpeed.FAST to "Nopea"), state.canEdit) { value ->
                 viewModel.changeSettings { it.copy(enlargeSpeed = value) }
             }
-            SettingSwitch("Värinä painalluksesta", settings.hapticFeedbackEnabled, state.canEdit) { value ->
+            SettingSwitch("Haptinen värinäpalaute", settings.hapticFeedbackEnabled, state.canEdit) { value ->
                 viewModel.changeSettings { it.copy(hapticFeedbackEnabled = value) }
+            }
+            if (settings.hapticFeedbackEnabled) {
+                hapticWarning?.let { StatusText(it, error = true) }
+            }
+            SettingsButton("Avaa laitteen värinäasetukset", state.canEdit) {
+                input.dismiss()
+                openDeviceSettings(context, Settings.ACTION_SOUND_SETTINGS,
+                    "Laitteen värinäasetuksia tai asetuksia ei voitu avata.", viewModel::reportExternalError)
             }
 
             SectionHeading("Ääni ja puhe")
@@ -281,6 +313,12 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
             }
 
             SectionHeading("Näytön pitäminen päällä")
+            Text("Lepotilan esto pitää näytön päällä vähintään valitun ajan. Jos puhelimen oma näytön aikakatkaisu on pidempi, puhelimen asetus on voimassa pidempään.")
+            SettingsButton("Avaa puhelimen näyttöasetukset", state.canEdit) {
+                input.dismiss()
+                openDeviceSettings(context, Settings.ACTION_DISPLAY_SETTINGS,
+                    "Laitteen näyttöasetuksia tai asetuksia ei voitu avata.", viewModel::reportExternalError)
+            }
             SettingChoices("Pidä näyttö päällä", settings.keepScreenOnMode,
                 listOf(KeepScreenOnMode.OFF to "Pois",
                     KeepScreenOnMode.ALWAYS to "Aina päällä",
@@ -294,8 +332,9 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                     mutableStateOf(settings.keepScreenOnMinutes.toString())
                 }
                 NumberField("Aika minuutteina (1–1440)", minutes, { minutes = it }, input, state.canEdit,
-                    isError = state.timeError != null)
-                SettingsButton("Tallenna aika", state.canEdit) {
+                    isError = state.timeError != null, saved = state.savedTimeField == SavedTimeField.DURATION)
+                if (state.savedTimeField == SavedTimeField.DURATION) StatusText("Tallennettu")
+                SettingsButton("Tallenna aika", state.canEdit && state.pendingWrites == 0) {
                     input.dismiss()
                     viewModel.saveDuration(minutes)
                 }
@@ -308,10 +347,11 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                     mutableStateOf(settings.keepScreenOnUntilMinute.toString())
                 }
                 NumberField("Tunnit (0–23)", hour, { hour = it }, input, state.canEdit,
-                    isError = state.timeError != null)
+                    isError = state.timeError != null, saved = state.savedTimeField == SavedTimeField.UNTIL_TIME)
                 NumberField("Minuutit (0–59)", minute, { minute = it }, input, state.canEdit,
-                    isError = state.timeError != null)
-                SettingsButton("Tallenna kellonaika", state.canEdit) {
+                    isError = state.timeError != null, saved = state.savedTimeField == SavedTimeField.UNTIL_TIME)
+                if (state.savedTimeField == SavedTimeField.UNTIL_TIME) StatusText("Tallennettu")
+                SettingsButton("Tallenna kellonaika", state.canEdit && state.pendingWrites == 0) {
                     input.dismiss()
                     viewModel.saveUntilTime(hour, minute)
                 }
@@ -343,7 +383,6 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                     viewModel.reportExternalError("Tiedoston valitsinta ei voi avata.")
                 }
             }
-            SettingsButton("Takaisin", state.canGoBack, leaveSettings)
         }
     }
 }
@@ -452,7 +491,13 @@ private fun NumberField(
     enabled: Boolean,
     password: Boolean = false,
     isError: Boolean = false,
+    saved: Boolean = false,
 ) {
+    val defaults = OutlinedTextFieldDefaults.colors()
+    val flashContainer by animateColorAsState(
+        if (saved) Color(0xFFC8F0D0) else defaults.unfocusedContainerColor, tween(250), label = "savedContainer")
+    val flashBorder by animateColorAsState(
+        if (saved) Color(0xFF176B32) else MaterialTheme.colorScheme.outline, tween(250), label = "savedBorder")
     OutlinedTextField(
         value = value, onValueChange = onChange, label = { Text(label) }, enabled = enabled,
         singleLine = true, isError = isError,
@@ -462,7 +507,14 @@ private fun NumberField(
             imeAction = ImeAction.Done,
         ),
         keyboardActions = input.keyboardActions,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).then(input.fieldModifier()),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = flashContainer,
+            unfocusedContainerColor = flashContainer,
+            focusedBorderColor = flashBorder,
+            unfocusedBorderColor = flashBorder,
+        ),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).then(input.fieldModifier())
+            .semantics { if (saved) stateDescription = "Tallennettu" },
     )
 }
 

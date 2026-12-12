@@ -43,6 +43,10 @@ class EditViewModel(
                 .collect { settings -> state.update { it.copy(settings = settings) } }
         }
         viewModelScope.launch {
+            repository.observeCoreWords().catch { report("Ydinsanojen lukeminen epäonnistui.", it) }
+                .collect { core -> state.update { it.copy(coreWords = core) } }
+        }
+        viewModelScope.launch {
             folderId.collectLatest { id ->
                 combine(repository.observeFolder(id), repository.observeChildren(id),
                     repository.observeFolderCards(id), repository.observeCoreWords()) { folder, folders, cards, core ->
@@ -212,7 +216,12 @@ class EditViewModel(
     }
     fun updateDraft(transform: (ContentDraft) -> ContentDraft) {
         state.update { current -> current.copy(drafts = current.drafts.mapIndexed { index, draft ->
-            if (index == current.draftIndex) transform(draft) else draft
+            if (index == current.draftIndex) {
+                val updated = transform(draft)
+                if (draft.card?.isCoreWord == false && updated.card?.isCoreWord == true && !current.canToggleCore)
+                    updated.copy(card = updated.card.copy(isCoreWord = false))
+                else updated
+            } else draft
         }) }
     }
     fun selectImage(index: Int) = updateDraft {
