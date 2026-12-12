@@ -76,6 +76,29 @@ class EditScreenTest {
         assertEquals("Testikortti", runBlocking { repository.observeCard(cardId).first()!!.card.label })
     }
 
+    @Test fun symbolRotationWorksInEditorAndPositioningDialogWithoutChangingOriginal() {
+        compose.onNodeWithContentDescription("Kuvakortti: Testikortti").performTouchInput { doubleClick() }
+        compose.runOnIdle { edit.addImages(listOf("icon:home")) }
+        compose.onNodeWithText("Käännä kuvaa 90°").performScrollTo()
+            .assertHeightIsAtLeast(48.dp).performClick()
+        compose.waitUntil(10_000) { !edit.uiState.value.busy && edit.uiState.value.draft?.selectedImage?.imagePath != "icon:home" }
+        val first = requireNotNull(edit.uiState.value.draft?.selectedImage?.imagePath)
+        assertTrue(first.startsWith("images/"))
+        assertTrue(container.mediaStorageManager.resolve(first).isFile)
+        compose.onNodeWithText("Kohdista kuva").performScrollTo().performClick()
+        compose.onNode(hasText("Käännä kuvaa 90°") and hasAnyAncestor(isDialog()))
+            .performScrollTo().performClick()
+        compose.waitUntil(10_000) { !edit.uiState.value.busy && edit.uiState.value.draft?.selectedImage?.imagePath != first }
+        val second = requireNotNull(edit.uiState.value.draft?.selectedImage?.imagePath)
+        compose.onNodeWithText("OK", substring = false).performClick()
+        assertEquals(second, edit.uiState.value.draft?.selectedImage?.imagePath)
+        compose.onNodeWithText("Peruuta", substring = false).performClick()
+        compose.waitUntil { edit.uiState.value.drafts.isEmpty() }
+        assertFalse(container.mediaStorageManager.resolve(first).exists())
+        assertFalse(container.mediaStorageManager.resolve(second).exists())
+        assertTrue(runBlocking { repository.observeCard(cardId).first()!!.images.isEmpty() })
+    }
+
     @Test fun systemBackAutomaticallySavesNewFolder() {
         compose.onNodeWithContentDescription("Lisää sisältöä").performClick()
         compose.onNodeWithText("Uusi alikansio").performClick()

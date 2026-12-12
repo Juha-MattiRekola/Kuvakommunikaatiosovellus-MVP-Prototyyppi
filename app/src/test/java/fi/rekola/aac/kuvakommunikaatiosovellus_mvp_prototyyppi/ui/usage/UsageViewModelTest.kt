@@ -96,6 +96,144 @@ class UsageViewModelTest {
     private lateinit var vm: UsageViewModel
     private val card = repository.cards.first { !it.card.isCoreWord }
 
+    @Test fun `inflected card waits for chosen form and closes selector immediately`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(wordSupportMode = WordSupportMode.INFLECTIONS, doubleTapBlockMs = 0)
+        runCurrent()
+        vm.accessibleCard(card); runCurrent()
+        assertTrue(vm.uiState.value.messageItems.isEmpty())
+        assertEquals(card, vm.uiState.value.pendingMessage?.card)
+        assertTrue(card.card.label in vm.wordFormOptions())
+        vm.accessibleWordForm("vettä"); runCurrent()
+        assertEquals("vettä", vm.uiState.value.messageItems.single().card.card.label)
+        assertNull(vm.uiState.value.pendingMessage)
+        assertTrue(vm.wordFormOptions().isEmpty())
+        vm.accessibleWordForm("veden"); runCurrent()
+        assertEquals(1, vm.uiState.value.messageItems.size)
+    }
+
+    @Test fun `inflected VSD item retains thumbnail until chosen form`() = runTest(dispatcher) {
+        repository.vsdFolderId = 2
+        repository.settings.value = AppSettings(wordSupportMode = WordSupportMode.INFLECTIONS, doubleTapBlockMs = 0)
+        repository.hotspots.value = listOf(VsdHotspotEntity(id = 87, folderId = 2, label = "Vesi",
+            audioPath = "audio/water.m4a", coordsJson = "[0.1,0.2,0.3,0.4]", wordForms = card.card.wordForms))
+        runCurrent()
+        vm.openFolder(2); runCurrent()
+        vm.accessibleHotspot(vm.uiState.value.hotspots.single()); runCurrent()
+        assertTrue(vm.uiState.value.messageItems.isEmpty())
+        val thumbnail = vm.uiState.value.pendingMessage?.thumbnail
+        assertNotNull(thumbnail)
+        vm.accessibleWordForm("vettä"); runCurrent()
+        assertNull(vm.uiState.value.pendingMessage)
+        val item = vm.uiState.value.messageItems.single()
+        assertEquals("vettä", item.card.card.label)
+        assertEquals(thumbnail, item.thumbnail)
+        assertNull(item.card.card.audioPath)
+        assertEquals("vettä", audio.spokenCards.last().speechText)
+    }
+
+    @Test fun `base form is selectable and another plain card dismisses pending form`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(wordSupportMode = WordSupportMode.INFLECTIONS, doubleTapBlockMs = 0)
+        runCurrent()
+        vm.accessibleCard(card); runCurrent()
+        vm.accessibleWordForm(card.card.label); runCurrent()
+        assertEquals(card.card.label, vm.uiState.value.messageItems.single().card.card.label)
+        vm.accessibleCard(card); runCurrent()
+        assertNotNull(vm.uiState.value.pendingMessage)
+        val plain = card.copy(card = card.card.copy(label = "Omena", wordForms = null))
+        vm.accessibleCard(plain); runCurrent()
+        assertNull(vm.uiState.value.pendingMessage)
+        assertEquals(listOf(card.card.label, "Omena"), vm.uiState.value.messageItems.map { it.card.card.label })
+        vm.accessibleCard(card); runCurrent()
+        vm.dismissWordForms()
+        assertNull(vm.uiState.value.pendingMessage)
+        assertEquals(2, vm.uiState.value.messageItems.size)
+    }
+
+    @Test fun `disabled support missing forms and hidden bar keep immediate behavior`() = runTest(dispatcher) {
+        runCurrent()
+        for (mode in listOf(WordSupportMode.OFF, WordSupportMode.SYLLABLES)) {
+            repository.settings.value = AppSettings(wordSupportMode = mode, doubleTapBlockMs = 0); runCurrent()
+            vm.accessibleCard(card); runCurrent()
+            assertNull(vm.uiState.value.pendingMessage)
+        }
+        assertEquals(2, vm.uiState.value.messageItems.size)
+        repository.settings.value = AppSettings(wordSupportMode = WordSupportMode.INFLECTIONS, doubleTapBlockMs = 0)
+        runCurrent()
+        val plain = card.copy(card = card.card.copy(wordForms = """{"inflections":[" "]}"""))
+        vm.accessibleCard(plain); runCurrent()
+        assertEquals(3, vm.uiState.value.messageItems.size)
+        assertNull(vm.uiState.value.pendingMessage)
+        repository.settings.value = repository.settings.value.copy(showMessageBar = false); runCurrent()
+        vm.accessibleCard(card); runCurrent()
+        assertNull(vm.uiState.value.pendingMessage)
+        assertEquals(3, vm.uiState.value.messageItems.size)
+        assertEquals(card.card, audio.spokenCards.last())
+    }
+
+    @Test fun `flipped playback waits 550 ms follows audio indices and finishes after 500 ms`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(doubleTapBlockMs = 0); runCurrent()
+        vm.accessibleCard(card); runCurrent()
+        vm.accessibleCard(card); runCurrent()
+        audio.sequenceDurations = listOf(300L, 700L)
+        vm.flipMessageBar()
+        vm.speakSentence(); runCurrent()
+        advanceTimeBy(549); runCurrent()
+        assertTrue(audio.sequences.isEmpty())
+        assertFalse(vm.uiState.value.messagePresentation)
+        advanceTimeBy(1); runCurrent()
+        assertTrue(vm.uiState.value.messagePresentation)
+        assertEquals(0, vm.uiState.value.messagePlaybackIndex)
+        advanceTimeBy(299); runCurrent()
+        assertEquals(0, vm.uiState.value.messagePlaybackIndex)
+        advanceTimeBy(1); runCurrent()
+        assertEquals(1, vm.uiState.value.messagePlaybackIndex)
+        advanceTimeBy(700); runCurrent()
+        assertTrue(vm.uiState.value.messagePresentation)
+        assertEquals(1, vm.uiState.value.messagePlaybackIndex)
+        advanceTimeBy(499); runCurrent()
+        assertTrue(vm.uiState.value.messagePresentation)
+        advanceTimeBy(1); runCurrent()
+        assertFalse(vm.uiState.value.messagePresentation)
+        assertNull(vm.uiState.value.messagePlaybackIndex)
+        assertTrue(vm.uiState.value.isMessageFlipped)
+    }
+
+    @Test fun `flipped playback repeat tap and clear cancel both delay and active sequence`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(doubleTapBlockMs = 0); runCurrent()
+        vm.accessibleCard(card); runCurrent()
+        audio.sequenceDurations = listOf(1000L)
+        vm.flipMessageBar()
+        vm.speakSentence(); runCurrent()
+        advanceTimeBy(200); vm.speakSentence(); runCurrent()
+        advanceTimeBy(1000); runCurrent()
+        assertTrue(audio.sequences.isEmpty())
+        vm.speakSentence(); runCurrent()
+        advanceTimeBy(200); vm.clearMessageBar(); runCurrent()
+        advanceTimeBy(1000); runCurrent()
+        assertTrue(audio.sequences.isEmpty())
+        vm.accessibleCard(card); runCurrent()
+        vm.speakSentence(); runCurrent()
+        advanceTimeBy(550); runCurrent()
+        assertEquals(0, vm.uiState.value.messagePlaybackIndex)
+        vm.clearMessageBar(); runCurrent()
+        advanceTimeBy(2000); runCurrent()
+        assertFalse(vm.uiState.value.messagePresentation)
+        assertNull(vm.uiState.value.messagePlaybackIndex)
+        assertTrue(vm.uiState.value.messageItems.isEmpty())
+    }
+
+    @Test fun `unflipped sequence starts immediately and exposes audio index without presentation`() = runTest(dispatcher) {
+        runCurrent()
+        tap()
+        audio.sequenceDurations = listOf(1000L)
+        vm.speakSentence(); runCurrent()
+        assertEquals(1, audio.sequences.size)
+        assertEquals(0, vm.uiState.value.messagePlaybackIndex)
+        assertFalse(vm.uiState.value.messagePresentation)
+        advanceTimeBy(1000); runCurrent()
+        assertNull(vm.uiState.value.messagePlaybackIndex)
+    }
+
     @Test fun `VSD scan order starts with hotspots then hybrid cards and navigation`() = runTest(dispatcher) {
         repository.vsdFolderId = 2
         repository.settings.value = AppSettings(scanModeEnabled = true, scanMethod = ScanMethod.MANUAL, doubleTapBlockMs = 0)
@@ -505,6 +643,7 @@ class UsageViewModelTest {
         val syllableCards = mutableListOf<KuvakorttiEntity>()
         val syllableFolders = mutableListOf<KansioEntity>()
         val sequences = mutableListOf<List<KuvakorttiEntity>>()
+        var sequenceDurations = emptyList<Long>()
         var gate: CompletableDeferred<Unit>? = null
         var failure: IOException? = null
         override suspend fun speakCard(card: KuvakorttiEntity) {
@@ -516,6 +655,17 @@ class UsageViewModelTest {
         override suspend fun speakCardWithSyllables(card: KuvakorttiEntity) { syllableCards += card }
         override suspend fun speakFolderWithSyllables(folder: KansioEntity) { syllableFolders += folder }
         override suspend fun speakSequence(cards: List<KuvakorttiEntity>) { sequences += cards }
+        override suspend fun speakMessageSequence(cards: List<KuvakorttiEntity>, sequenceId: Long) {
+            sequences += cards
+            try {
+                sequenceDurations.forEachIndexed { index, duration ->
+                    state.value = state.value.copy(isSpeaking = true, sequenceId = sequenceId, playbackIndex = index)
+                    kotlinx.coroutines.delay(duration)
+                }
+            } finally {
+                state.value = state.value.copy(isSpeaking = false, sequenceId = null, playbackIndex = null)
+            }
+        }
         override suspend fun stop() = Unit
         override suspend fun release() = Unit
     }

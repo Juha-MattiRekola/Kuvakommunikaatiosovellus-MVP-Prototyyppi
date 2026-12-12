@@ -155,8 +155,7 @@ class EditViewModel(
             draft.copy(
                 folder = draft.folder?.copy(vsdBgPath = rotatedPath),
                 hotspots = draft.hotspots.map { row ->
-                    val rotated = try { VsdGeometry.rotateClockwise(VsdGeometry.decode(row.shapeType, row.coordsJson)) }
-                        catch (_: IllegalArgumentException) { return@map row }
+                    val rotated = VsdGeometry.rotateClockwise(VsdGeometry.decode(row.shapeType, row.coordsJson))
                     row.copy(shapeType = rotated.shapeType, coordsJson = VsdGeometry.encode(rotated))
                 },
             )
@@ -234,6 +233,10 @@ class EditViewModel(
         })
     }
     fun resetImageTransform() = updateSelectedImage { it.copy(scale = 1f, offsetX = 0f, offsetY = 0f) }
+    fun rotateSelectedImage(rotatedPath: String) {
+        trackMedia(listOf(rotatedPath))
+        updateSelectedImage { it.copy(imagePath = rotatedPath, offsetX = -it.offsetY, offsetY = it.offsetX) }
+    }
     fun removeSelectedImage() = updateDraft { draft ->
         val images = draft.images.filterIndexed { index, _ -> index != draft.selectedImageIndex }
         draft.copy(images = images, selectedImageIndex = draft.selectedImageIndex.coerceAtMost(images.lastIndex).coerceAtLeast(0))
@@ -298,7 +301,10 @@ class EditViewModel(
         require(state.value.pendingImages.isEmpty()) { "Valitse ensin, miten kuvat liitetään." }
         val drafts = state.value.drafts
         require(drafts.all { it.label.isNotBlank() }) { "Kirjoita jokaiselle kortille ja kansiolle nimi." }
-        drafts.forEach { WordFormsParser.parse(it.card?.wordForms) }
+        drafts.forEach {
+            WordFormsParser.parse(it.card?.wordForms)
+            it.hotspots.forEach { row -> WordFormsParser.parse(row.wordForms) }
+        }
         val vsd = drafts.singleOrNull()?.takeIf { it.folder?.pageType == "VSD" }
         val savedFolderId = if (vsd != null) {
             val result = repository.saveVsdPage(FolderWithImages(checkNotNull(vsd.folder), vsd.images), vsd.hotspots)

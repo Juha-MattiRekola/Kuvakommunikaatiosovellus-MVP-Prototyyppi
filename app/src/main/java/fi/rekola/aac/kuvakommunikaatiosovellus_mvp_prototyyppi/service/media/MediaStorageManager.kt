@@ -78,28 +78,35 @@ class MediaStorageManager(filesDir: File) {
      * Kiertää kuvan 90° myötäpäivään ja tallentaa sen uuteen tiedostoon. Alkuperäinen säilyy, jotta
      * muokkauserän peruutus toimii. EXIF-suunta otetaan huomioon, joten tulos vastaa näkyvää kuvaa.
      */
-    suspend fun rotateImageClockwise(relativePath: String): String = withContext(Dispatchers.IO) {
-        val source = resolve(relativePath)
-        if (!source.isFile) throw IOException("Taustakuvaa ei löydy.")
+    suspend fun rotateImageClockwise(relativePath: String, symbolBitmap: Bitmap? = null): String = withContext(Dispatchers.IO) {
         val extension = relativePath.substringAfterLast('.', "").lowercase()
-        val decoded = decodeUpright(source) ?: throw IOException("Taustakuvaa ei voitu lukea.")
+        val decoded = if (relativePath.startsWith("icon:")) {
+            requireNotNull(symbolBitmap) { "Symbolin kuva puuttuu." }
+        } else {
+            val source = resolve(relativePath)
+            if (!source.isFile) throw IOException("Kuvaa ei löydy.")
+            decodeUpright(source) ?: throw IOException("Kuvaa ei voitu lukea.")
+        }
         val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height,
             Matrix().apply { postRotate(90f) }, true)
         if (rotated !== decoded) decoded.recycle()
-        val png = extension in setOf("png", "webp", "gif")
-        val path = createPath("images", "img", if (png) "png" else "jpg")
-        var completed = false
+        val png = symbolBitmap != null || extension in setOf("png", "webp", "gif")
         try {
-            resolve(path).outputStream().use { output ->
-                val ok = if (png) rotated.compress(Bitmap.CompressFormat.PNG, 100, output)
-                    else rotated.compress(Bitmap.CompressFormat.JPEG, 92, output)
-                if (!ok) throw IOException("Käännettyä kuvaa ei voitu tallentaa.")
+            val path = createPath("images", "img", if (png) "png" else "jpg")
+            var completed = false
+            try {
+                resolve(path).outputStream().use { output ->
+                    val ok = if (png) rotated.compress(Bitmap.CompressFormat.PNG, 100, output)
+                        else rotated.compress(Bitmap.CompressFormat.JPEG, 92, output)
+                    if (!ok) throw IOException("Käännettyä kuvaa ei voitu tallentaa.")
+                }
+                completed = true
+                path
+            } finally {
+                if (!completed) delete(path)
             }
-            completed = true
-            path
         } finally {
             rotated.recycle()
-            if (!completed) delete(path)
         }
     }
 
@@ -115,19 +122,25 @@ class MediaStorageManager(filesDir: File) {
         BitmapFactory.decodeFile(file.absolutePath, bounds)
         var sample = 1
         while (maxOf(bounds.outWidth, bounds.outHeight) / sample > MAX_ROTATE_SIDE) sample *= 2
+        val matrix = Matrix()
+        // API 26:n EXIF-lukija ei tue kaikkia BitmapFactoryn kuvamuotoja. Tuettujen JPEG-kuvien virheet välitetään.
+        val orientation = if (file.extension.lowercase() in setOf("jpg", "jpeg")) {
+            ExifInterface(file.absolutePath).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        } else ExifInterface.ORIENTATION_NORMAL
+        when (orientation) {
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.setScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.setRotate(90f); matrix.postScale(-1f, 1f) }
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
+            ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.setRotate(270f); matrix.postScale(-1f, 1f) }
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(270f)
+        }
         val bitmap = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
             ?: return null
-        val degrees = try {
-            when (ExifInterface(file.absolutePath).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                else -> 0f
-            }
-        } catch (_: IOException) { 0f }
-        if (degrees == 0f) return bitmap
+        if (matrix.isIdentity) return bitmap
         val upright = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height,
-            Matrix().apply { postRotate(degrees) }, true)
+            matrix, true)
         if (upright !== bitmap) bitmap.recycle()
         return upright
     }

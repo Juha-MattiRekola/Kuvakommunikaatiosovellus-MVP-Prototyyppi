@@ -41,9 +41,9 @@ internal data class AudioPlaybackItem(
 internal class ReplacingPlayback(private val scope: CoroutineScope) {
     private var playback: Job? = null
 
-    suspend fun replace(play: suspend () -> Unit) {
+    suspend fun replace(play: suspend () -> Unit): Job {
         stop()
-        playback = scope.launch { play() }
+        return scope.launch { play() }.also { playback = it }
     }
 
     fun cancel() {

@@ -110,15 +110,23 @@ internal fun VsdScene(
             val drawing = Modifier.pointerInput(rect, drawTool, valid, minPressMs, editing) {
                 when (drawTool) {
                     "FREEFORM" -> detectTapGestures { position -> at(position)?.let { currentPoint(it) } }
-                    "RECTANGLE", "CIRCLE" -> detectDragGestures(
-                        onDragStart = { dragStart = at(it); dragEnd = dragStart },
-                        onDragCancel = { dragStart = null; dragEnd = null },
-                        onDragEnd = {
-                            val coords = dragStart?.let { a -> dragEnd?.let { b -> dragCoords(drawTool, a, b, rect) } }
-                            dragStart = null; dragEnd = null
-                            coords?.let { currentDraw(it) }
-                        },
-                    ) { change, _ -> dragEnd = at(change.position); change.consume() }
+                    "RECTANGLE", "CIRCLE" -> awaitEachGesture {
+                        val down = awaitFirstDown()
+                        val start = at(down.position) ?: return@awaitEachGesture
+                        dragStart = start; dragEnd = start
+                        down.consume()
+                        var cancelled = false
+                        try {
+                            while (true) {
+                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                                if (change == null || change.isConsumed) { cancelled = true; break }
+                                at(change.position)?.let { dragEnd = it }
+                                change.consume()
+                                if (!change.pressed) break
+                            }
+                            if (!cancelled) dragCoords(drawTool, start, dragEnd ?: start, rect)?.let { currentDraw(it) }
+                        } finally { dragStart = null; dragEnd = null }
+                    }
                     else -> awaitEachGesture {
                         val down = awaitFirstDown()
                         val row = hit(down.position) ?: return@awaitEachGesture
@@ -156,14 +164,14 @@ internal fun VsdScene(
                 }
             }
             val adjusting = if (adjustId != null && drawTool == null) Modifier.pointerInput(rect, adjustId) {
-                val grab = 28.dp.toPx()
+                val grab = 32.dp.toPx()
                 // Avain ei sisällä alueita, jotta raahaus ei käynnisty uudelleen jokaisen päivityksen jälkeen.
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     val start = currentValid.firstOrNull { it.first.id == adjustId }?.second ?: return@awaitEachGesture
                     val handles = adjustHandles(start, rect)
-                    val handle = handles.withIndex().minByOrNull { (it.value - down.position).getDistance() }
-                        ?.takeIf { (it.value - down.position).getDistance() <= grab }?.index
+                    val handle = VsdGeometry.nearestHandle(handles.map { it.x to it.y },
+                        down.position.x, down.position.y, grab)
                     val inside = at(down.position)?.let { VsdGeometry.contains(start, it, rect.width, rect.height) } == true
                     if (handle == null && !inside) return@awaitEachGesture
                     down.consume()
@@ -265,17 +273,10 @@ private suspend fun AwaitPointerEventScope.waitForSceneRelease(
 
 private fun dragCoords(tool: String?, a: VsdPoint, b: VsdPoint, rect: VsdImageRect): VsdHotspotCoords? {
     if (tool == "RECTANGLE") {
-        val width = abs(a.x - b.x); val height = abs(a.y - b.y)
-        return if (width > .005f && height > .005f)
-            VsdHotspotCoords.Rectangle(min(a.x, b.x), min(a.y, b.y), width, height) else null
+        return VsdGeometry.initialRectangle(a, b)
     }
     if (tool == "CIRCLE") {
-        val side = min(rect.width, rect.height)
-        val radius = minOf(
-            hypot((b.x - a.x) * rect.width, (b.y - a.y) * rect.height),
-            a.x * rect.width, (1 - a.x) * rect.width, a.y * rect.height, (1 - a.y) * rect.height,
-        ) / side
-        return if (radius > .005f) VsdHotspotCoords.Circle(a.x, a.y, radius) else null
+        return VsdGeometry.initialCircle(a, b, rect)
     }
     return null
 }

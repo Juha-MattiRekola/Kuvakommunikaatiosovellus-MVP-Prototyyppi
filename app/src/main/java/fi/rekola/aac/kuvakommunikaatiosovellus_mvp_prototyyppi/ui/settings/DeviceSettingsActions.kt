@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.os.Vibrator
+import android.os.Bundle
 import android.provider.Settings
 
 @Suppress("DEPRECATION")
@@ -44,24 +45,41 @@ internal fun openDeviceSettings(
     action: String,
     failureMessage: String,
     onFailure: (String) -> Unit,
-) = launchDeviceSettings(action, failureMessage, onFailure) { target ->
-    context.startActivity(Intent(target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+) = launchDeviceSettingsIntents(deviceSettingsIntents(action), failureMessage, onFailure) { intent ->
+    if (intent.resolveActivity(context.packageManager) == null) throw ActivityNotFoundException()
+    context.startActivity(intent)
 }
 
-internal fun launchDeviceSettings(
-    action: String,
-    failureMessage: String,
-    onFailure: (String) -> Unit,
-    launch: (String) -> Unit,
+internal fun deviceSettingsIntents(action: String): List<Intent> {
+    fun intent(target: String, key: String? = null) = Intent(target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).apply {
+        if (key != null) {
+            putExtra(":settings:fragment_args_key", key)
+            putExtra(":settings:show_fragment_args", Bundle().apply {
+                putString(":settings:fragment_args_key", key)
+            })
+        }
+    }
+    return when (action) {
+        Settings.ACTION_DISPLAY_SETTINGS -> listOf(intent(action, "screen_timeout"), intent(action))
+        Settings.ACTION_SOUND_SETTINGS -> listOf(
+            intent(action, "vibrate_on_touch"), intent(action, "system_vibration"),
+            intent(action), intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+        )
+        else -> listOf(intent(action))
+    } + intent(Settings.ACTION_SETTINGS)
+}
+
+internal fun launchDeviceSettingsIntents(
+    intents: List<Intent>, failureMessage: String, onFailure: (String) -> Unit, launch: (Intent) -> Unit,
 ) {
-    for (target in listOf(action, Settings.ACTION_SETTINGS)) {
+    for (intent in intents) {
         try {
-            launch(target)
+            launch(intent)
             return
         } catch (_: ActivityNotFoundException) {
-            // Vendor-specific settings activities may be missing.
+            // Valmistaja ei tarjoa tätä asetussivua.
         } catch (_: SecurityException) {
-            // Device policy may block the direct settings activity.
+            // Laitteen käytäntö estää suoran siirtymän.
         }
     }
     onFailure(failureMessage)

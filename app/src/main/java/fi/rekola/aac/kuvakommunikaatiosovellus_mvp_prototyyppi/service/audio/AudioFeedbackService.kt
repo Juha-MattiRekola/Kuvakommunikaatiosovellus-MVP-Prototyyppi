@@ -30,6 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +47,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 fun VsdHotspotEntity.asFeedbackCard() = KuvakorttiEntity(
     id = -id, folderId = folderId, label = label, audioPath = audioPath,
     bgColor = -1, borderColor = -16777216, textColor = -16777216,
+    wordForms = wordForms,
 )
 
 data class AudioFeedbackState(
@@ -53,17 +55,21 @@ data class AudioFeedbackState(
     val finnishVoiceAvailable: Boolean = false,
     val isSpeaking: Boolean = false,
     val errorMessage: String? = null,
+    val playbackIndex: Int? = null,
+    val sequenceId: Long? = null,
 )
 
 interface AudioFeedback {
     val state: StateFlow<AudioFeedbackState>
 
-    /** Komennot käynnistävät asynkronisen toiston; valmistumista ja virheitä seurataan state-virrasta. */
+    /** Tavalliset komennot käynnistävät asynkronisen toiston; virheitä seurataan state-virrasta. */
     suspend fun speakCard(card: KuvakorttiEntity)
     suspend fun speakFolder(folder: KansioEntity)
     suspend fun speakCardWithSyllables(card: KuvakorttiEntity)
     suspend fun speakFolderWithSyllables(folder: KansioEntity)
     suspend fun speakSequence(cards: List<KuvakorttiEntity>)
+    /** Odottaa sekvenssin loppuun. State raportoi tunnisteen ja todella alkaneen äänen indeksin. Peruutus pysäyttää oman sekvenssin. */
+    suspend fun speakMessageSequence(cards: List<KuvakorttiEntity>, sequenceId: Long)
     suspend fun stop()
     suspend fun release()
 }
@@ -131,7 +137,12 @@ class AudioFeedbackService(
             it.locale.language == "fi" && !it.isNetworkConnectionRequired
         }?.let { engine.voice = it }
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) = Unit
+            override fun onStart(utteranceId: String?) {
+                scope.launch {
+                    utteranceStarted?.takeIf { it.first == utteranceId && utterance?.first == utteranceId }
+                        ?.second?.invoke()
+                }
+            }
             override fun onDone(utteranceId: String?) = completeUtterance(utteranceId, null)
 
             @Deprecated("Androidin vanhan TTS-rajapinnan takaisinkutsu")
@@ -154,6 +165,7 @@ class AudioFeedbackService(
             val pending = utterance
             if (pending != null && pending.first == id) {
                 utterance = null
+                utteranceStarted = null
                 if (pending.second.isActive) {
                     if (error == null) pending.second.resume(Unit) else pending.second.resumeWithException(error)
                 }
@@ -176,32 +188,51 @@ class AudioFeedbackService(
         AudioPlaybackItem.card(it)
     })
 
-    private suspend fun replace(items: List<AudioPlaybackItem>) = withContext(Dispatchers.Main.immediate) {
-        commands.withLock {
-            check(!released) { "Äänipalvelu on jo suljettu." }
-            playback.replace { if (items.isNotEmpty()) play(items) }
+    override suspend fun speakMessageSequence(cards: List<KuvakorttiEntity>, sequenceId: Long) {
+        val job = withContext(Dispatchers.Main.immediate) {
+            commands.withLock {
+                check(!released) { "Äänipalvelu on jo suljettu." }
+                playback.replace { play(cards.map { AudioPlaybackItem.card(it) }, sequenceId) }
+            }
+        }
+        try {
+            job.join()
+        } finally {
+            withContext(NonCancellable) { job.cancelAndJoin() }
         }
     }
 
-    private suspend fun play(items: List<AudioPlaybackItem>) {
+    private suspend fun replace(items: List<AudioPlaybackItem>, sequenceId: Long? = null): Unit = withContext(Dispatchers.Main.immediate) {
+        commands.withLock {
+            check(!released) { "Äänipalvelu on jo suljettu." }
+            playback.replace { if (items.isNotEmpty()) play(items, sequenceId) }
+            Unit
+        }
+    }
+
+    private suspend fun play(items: List<AudioPlaybackItem>, sequenceId: Long?) {
         var focused = false
         try {
-            mutableState.value = mutableState.value.copy(isSpeaking = true, errorMessage = null)
+            mutableState.value = mutableState.value.copy(isSpeaking = true, errorMessage = null,
+                playbackIndex = null, sequenceId = sequenceId)
             val currentSettings = settings.first()
             if (audioManager.requestAudioFocus(focusRequest) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
                 throw IOException("Äänentoisto ei ole nyt käytettävissä.")
             }
             focused = true
-            for (item in items) {
+            for ((index, item) in items.withIndex()) {
                 val params = AudioParams.combine(currentSettings, item.card)
+                val started = {
+                    mutableState.value = mutableState.value.copy(playbackIndex = index.takeIf { sequenceId != null })
+                }
                 playWithSyllables(
                     words = item.syllables(),
                     normal = {
                         val file = item.path?.takeIf(String::isNotBlank)?.let { storage.resolve(it) }
                         if (file != null && file.isFile) {
-                            playRecording(file, item.startMs, item.endMs, params.volume)
+                            playRecording(file, item.startMs, item.endMs, params.volume, started)
                         } else {
-                            speakText(item.text, params)
+                            speakText(item.text, params, started)
                         }
                     },
                     speak = { speakText(it, params) },
@@ -220,18 +251,19 @@ class AudioFeedbackService(
             report(error)
         } finally {
             utterance = null
+            utteranceStarted = null
             tts?.stop()
             if (focused) audioManager.abandonAudioFocusRequest(focusRequest)
-            mutableState.value = mutableState.value.copy(isSpeaking = false)
+            mutableState.value = mutableState.value.copy(isSpeaking = false, playbackIndex = null, sequenceId = null)
         }
     }
 
-    private suspend fun speakText(text: CharSequence, params: AudioParams) {
+    private suspend fun speakText(text: CharSequence, params: AudioParams, onStart: () -> Unit = {}) {
         val engine = finnishEngine()
         if (engine.setSpeechRate(params.speechRate) == TextToSpeech.ERROR ||
             engine.setPitch(params.speechPitch) == TextToSpeech.ERROR
         ) throw IOException("Puheasetuksia ei voitu ottaa käyttöön.")
-        awaitUtterance { id ->
+        awaitUtterance(onStart) { id ->
             val bundle = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, params.volume) }
             engine.speak(text, TextToSpeech.QUEUE_ADD, bundle, id)
         }
@@ -249,10 +281,13 @@ class AudioFeedbackService(
         awaitUtterance { id -> engine.playSilentUtterance(durationMs, TextToSpeech.QUEUE_ADD, id) }
     }
 
-    private suspend fun awaitUtterance(enqueue: (String) -> Int) {
+    private var utteranceStarted: Pair<String, () -> Unit>? = null
+
+    private suspend fun awaitUtterance(onStart: () -> Unit = {}, enqueue: (String) -> Int) {
         suspendCancellableCoroutine { continuation ->
             val id = UUID.randomUUID().toString()
             utterance = id to continuation
+            utteranceStarted = id to onStart
             if (enqueue(id) == TextToSpeech.ERROR) {
                 utterance = null
                 continuation.resumeWithException(IOException("Puheen toistaminen epäonnistui."))
@@ -260,7 +295,7 @@ class AudioFeedbackService(
         }
     }
 
-    private suspend fun playRecording(file: File, startMs: Int, endMs: Int, volume: Float) {
+    private suspend fun playRecording(file: File, startMs: Int, endMs: Int, volume: Float, onStart: () -> Unit) {
         val player = MediaPlayer()
         val prepared = CompletableDeferred<Unit>()
         val seeked = CompletableDeferred<Unit>()
@@ -287,6 +322,7 @@ class AudioFeedbackService(
             player.seekTo(start.toLong(), MediaPlayer.SEEK_CLOSEST)
             seeked.await()
             player.start()
+            onStart()
             while (!completed.isCompleted) {
                 val remaining = end - player.currentPosition
                 if (remaining <= 0) break

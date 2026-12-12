@@ -49,7 +49,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun CameraCaptureScreen(storage: MediaStorageManager, onAccept: (String) -> Unit, onCancel: () -> Unit) {
+fun CameraCaptureScreen(storage: MediaStorageManager, onAccept: (String) -> Unit, onCancel: () -> Unit,
+    mode: CameraCaptureMode = CameraCaptureMode.SQUARE_CARD) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -124,13 +125,18 @@ fun CameraCaptureScreen(storage: MediaStorageManager, onAccept: (String) -> Unit
     BackHandler { if (!busy) onCancel() }
     Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(if (photo == null) "Ota kuva" else "Tarkista kuva", style = MaterialTheme.typography.titleLarge)
+        if (photo == null) Text(if (mode == CameraCaptureMode.VSD_SCENE)
+            "Tilannekuva: koko kehystetty näkymä tallennetaan." else "Korttikuva: neliön sisällä oleva alue tallennetaan.")
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             if (photo != null) AsyncImage(photo, "Otettu ja rajattu kuva", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             else if (allowed) {
                 AndroidView({ previewView }, Modifier.fillMaxSize().onSizeChanged { previewSize = it })
                 val guideSide = minOf(maxWidth, maxHeight) * CameraCropGeometry.GUIDE_FRACTION
-                Box(Modifier.size(guideSide).border(BorderStroke(4.dp, Color.White)))
+                val guide = if (mode == CameraCaptureMode.SQUARE_CARD) Modifier.size(guideSide)
+                    else Modifier.size(maxWidth * CameraCropGeometry.GUIDE_FRACTION,
+                        maxHeight * CameraCropGeometry.GUIDE_FRACTION)
+                Box(guide.border(BorderStroke(4.dp, Color.White)))
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -179,11 +185,12 @@ fun CameraCaptureScreen(storage: MediaStorageManager, onAccept: (String) -> Unit
                                     }
                                     val normalized = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
                                     oriented = normalized
-                                    val bounds = CameraCropGeometry.crop(normalized.width, normalized.height, viewSize.width, viewSize.height)
-                                    val square = Bitmap.createBitmap(normalized, bounds.left, bounds.top, bounds.side, bounds.side)
-                                    cropped = square
+                                    val bounds = CameraCropGeometry.crop(normalized.width, normalized.height,
+                                        viewSize.width, viewSize.height, mode)
+                                    val croppedImage = Bitmap.createBitmap(normalized, bounds.left, bounds.top, bounds.width, bounds.height)
+                                    cropped = croppedImage
                                     file.outputStream().use {
-                                        if (!square.compress(Bitmap.CompressFormat.JPEG, 95, it)) throw IOException("Kuvaa ei voitu tallentaa.")
+                                        if (!croppedImage.compress(Bitmap.CompressFormat.JPEG, 95, it)) throw IOException("Kuvaa ei voitu tallentaa.")
                                     }
                                 } finally {
                                     cropped?.takeUnless { it === oriented || it === source }?.recycle()

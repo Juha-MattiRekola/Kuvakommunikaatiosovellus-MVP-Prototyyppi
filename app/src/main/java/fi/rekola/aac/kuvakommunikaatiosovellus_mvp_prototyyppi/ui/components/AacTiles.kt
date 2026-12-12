@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.CardWithImages
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.FolderWithImages
 import kotlin.math.max
@@ -133,6 +134,7 @@ fun PictureCardTile(
     compact: Boolean = false,
     editActions: TileEditActions? = null,
     imageModifier: Modifier = Modifier,
+    scanningSymbol: Boolean = false,
 ) = AacTile(
     label = card.card.label, description = "Kuvakortti", images = card.images,
     background = Color(card.card.bgColor).copy(alpha = 1f),
@@ -142,6 +144,7 @@ fun PictureCardTile(
     showImage = showImage, compact = compact,
     editActions = editActions,
     imageModifier = imageModifier,
+    scanningSymbol = scanningSymbol,
 )
 
 @Composable
@@ -161,6 +164,7 @@ private fun AacTile(
     editActions: TileEditActions?,
     imageModifier: Modifier,
     sceneFrame: Boolean = false,
+    scanningSymbol: Boolean = false,
 ) {
     var pressed by remember { mutableStateOf(false) }
     val progress = remember { Animatable(0f) }
@@ -269,11 +273,15 @@ private fun AacTile(
         Column((if (sceneFrame) Modifier.fillMaxSize() else Modifier)
             .padding(top = if (compact) 6.dp else if (sceneFrame) 30.dp else 14.dp, start = 6.dp, end = 6.dp, bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            if (showImage) BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            if (showImage && scanningSymbol) {
+                AacImage(images, Modifier.requiredSize(36.dp), foreground)
+                Spacer(Modifier.height(4.dp))
+            } else if (showImage) BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 AacImage(images, Modifier.size(minOf(maxWidth, maxHeight)).then(imageModifier), foreground)
             }
-            Text(label, style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
-                textAlign = TextAlign.Center, maxLines = if (compact) 4 else 3,
+            Text(label, style = if (scanningSymbol) MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 14.sp)
+                else if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center, softWrap = true, maxLines = if (scanningSymbol) 2 else if (compact) 4 else 3,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             if (minPressDurationMs > 0 && editActions == null) {
                 LinearProgressIndicator(

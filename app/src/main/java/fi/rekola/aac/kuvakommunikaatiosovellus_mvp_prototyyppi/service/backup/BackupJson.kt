@@ -40,7 +40,8 @@ internal object BackupJson {
         "vsd_hotspot" to JSONArray(data.hotspots.map {
             obj("id" to it.id, "folder_id" to it.folderId, "target_id" to it.targetId, "label" to it.label,
                 "audio_path" to it.audioPath, "shape_type" to it.shapeType, "coords_json" to it.coordsJson,
-                "show_outline" to it.showOutline, "scan_index" to it.scanIndex, "is_deleted" to false)
+                "show_outline" to it.showOutline, "scan_index" to it.scanIndex, "is_deleted" to false,
+                "word_forms" to it.wordForms)
         }),
     ).toString()
 
@@ -69,7 +70,8 @@ internal object BackupJson {
                 require(!bool("is_deleted"))
                 VsdHotspotEntity(long("id"), long("folder_id"), nullableLong("target_id"), string("label"),
                     nullableString("audio_path"), string("shape_type"), string("coords_json"),
-                    bool("show_outline"), int("scan_index"))
+                    bool("show_outline"), int("scan_index"),
+                    wordForms = if (has("word_forms")) nullableString("word_forms") else null)
             },
         ))
     }
@@ -108,6 +110,7 @@ internal object BackupJson {
             require(it.imagePath.isNotBlank() && it.imagePath != "icon:")
         }
         data.hotspots.forEach {
+            WordFormsParser.parse(it.wordForms)
             require(!it.isDeleted && it.folderId in folders && (it.targetId == null || it.targetId in folders))
             parse(it.coordsJson)
             VsdGeometry.decode(it.shapeType, it.coordsJson)

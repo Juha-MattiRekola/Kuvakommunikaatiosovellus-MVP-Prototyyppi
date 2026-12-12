@@ -31,6 +31,7 @@ data class VsdHotspotEntity(
     @ColumnInfo(name = "show_outline") val showOutline: Boolean = true,
     @ColumnInfo(name = "scan_index") val scanIndex: Int = 0,
     @ColumnInfo(name = "is_deleted") val isDeleted: Boolean = false,
+    @ColumnInfo(name = "word_forms", defaultValue = "NULL") val wordForms: String? = null,
 ) {
     init {
         require(shapeType in setOf("RECT", "RECTANGLE", "CIRCLE", "POLYGON", "FREEFORM")) { "Tuntematon alueen muoto." }

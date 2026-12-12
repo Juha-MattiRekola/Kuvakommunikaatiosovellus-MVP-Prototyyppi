@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdGeometry
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordFormsParser
 
 /** Säilytä poistot muokkausistunnon pinossa ja palauta ne käänteisessä järjestyksessä. */
 data class DeletionSnapshot(
@@ -149,6 +150,7 @@ class AacRepository(
     }
 
     suspend fun insertHotspot(hotspot: VsdHotspotEntity): Long = transaction {
+        WordFormsParser.parse(hotspot.wordForms)
         VsdGeometry.decode(hotspot.shapeType, hotspot.coordsJson)
         require(hotspot.scanIndex >= 0) { "Skannausjärjestys on virheellinen." }
         require(!hotspot.isDeleted) { "Uusi alue ei voi olla poistettu." }
@@ -158,6 +160,7 @@ class AacRepository(
     }
 
     suspend fun updateHotspot(hotspot: VsdHotspotEntity) = transaction {
+        WordFormsParser.parse(hotspot.wordForms)
         VsdGeometry.decode(hotspot.shapeType, hotspot.coordsJson)
         require(hotspot.scanIndex >= 0) { "Skannausjärjestys on virheellinen." }
         val previous = requireNotNull(hotspots.getById(hotspot.id)) { "Aluetta ei löydy." }

@@ -46,7 +46,7 @@ Lue aina arkkitehtuuri-, tietomalli- ja saavutettavuusvaatimukset tiedostosta `.
 - Uusi äänikomento keskeyttää ja siivoaa koko edellisen toiston ennen aloittamista. Viestipalkin lause ja asetusten ääniesikatselu pysyvät normaalina puheena.
 
 ## Vaihe 6: tilannekuvasivut ja skannaus
-- VSD käyttää nykyistä skeemaversiota 1. Uudet muotonimet ovat `RECTANGLE`, `CIRCLE` ja `FREEFORM`; vanhat `RECT` ja `POLYGON` sekä koordinaattitaulukot luetaan edelleen.
+- VSD käyttää Room-skeemaversiota 2 (tietoja säilyttävä migraatio 1 → 2). ZIP-arkiston versio on 1. Uudet muotonimet ovat `RECTANGLE`, `CIRCLE` ja `FREEFORM`; vanhat `RECT` ja `POLYGON` sekä koordinaattitaulukot luetaan edelleen.
 - `VsdGeometry` käyttää taustakuvan ContentScale.Fit-piirtoaluetta. Suorakulmion JSON on `{"x":0.1,"y":0.2,"width":0.3,"height":0.4}`, ympyrän `{"cx":0.5,"cy":0.5,"radius":0.2}` ja vapaan alueen `{"points":[[0.1,0.1],[0.9,0.1],[0.5,0.8]]}`. Koordinaatit ovat suhteellisia; ympyrän säde suhteutetaan kuvan lyhyempään sivuun.
 - VSD-editorin tausta, kansikuvat ja kaikki alueet ovat yksi luonnos. Takaisin tallentaa erän yhdessä Room-transaktiossa. Peruuta hylkää erän ja poistaa vain sen uudet, viittaamattomat mediat. Alueiden poistot voi kumota sekä luonnoksessa että tallentamisen jälkeen muokkausistunnossa.
 - VSD-editorin hybridipainike tallentaa ensin ja avaa sivun tavallisen sisältöeditorin korttien ja alikansioiden lisäämistä varten. Taustakuvan vaihto säilyttää alueiden suhteelliset sijainnit.
@@ -70,3 +70,13 @@ Lue aina arkkitehtuuri-, tietomalli- ja saavutettavuusvaatimukset tiedostosta `.
 - Kuudes ydinsana on sallittu. Kun kuusi muuta korttia on kiinnitetty, uuden kortin kiinnitys on passiivinen ja syy näkyy editorissa. Nykyisen ydinsanan voi aina irrottaa.
 - Kameran esikatselu ja kuvaus jakavat ViewPortin. Neliökehikon rajaus tehdään ennen vahvistusta, ja vahvistettu kuva tallennetaan sellaisenaan.
 - Asetuksissa on yksi kiinteä Takaisin-painike. Lepotilan eston Tallennettu-vahvistus ja 900 ms vihreä palaute näytetään vasta onnistuneen tallennuksen jälkeen.
+
+## Käyttäjätestauksen parannuskierros 3
+- Kaikki liukusäätimet ja niiden arvotekstit on sisennetty 24 dp. Liukusäätimet sulkevat reunaeleet pois niitä tukevilla laitteilla.
+- Näyttö- ja värinäasetuksiin siirrytään korostusparametreilla tai turvallisella varasiirtymällä. Näkyvä vihje neuvoo oikeaan kohtaan myös valmistajakohtaisissa valikoissa.
+- Kortin, kansion ja kohdistusikkunan valittua kuvaa voi kiertää 90° myötäpäivään. Kierto huomioi EXIF-suunnan, tallentaa uuden tiedoston ja säilyttää alkuperäisen. Myös sisäinen symboli voidaan kiertää kuvakopioksi.
+- Kamera käyttää korteille ja kansioille entistä neliörajausta. VSD-taustalle tallennetaan laajempi, esikatselun luonnollisen kuvasuhteen mukainen kehys.
+- Uuden VSD-suorakulmion vähimmäisalkukoko on 0,32 × 0,28 ja ympyrän säde 0,18 kuvan lyhyemmästä sivusta. Kahvan osumasäde on 32 dp, ja lähin kahva valitaan ennen alueen siirtämistä.
+- Roomin versio on 2. Migraatio 1 → 2 lisää nullable-kentän `vsd_hotspot.word_forms` säilyttäen käyttäjän tiedot. ZIP-arkiston versio on edelleen 1; vanhan arkiston puuttuvat VSD-sanamuodot ovat tyhjät.
+- Taivutusmuodot-tilassa ja viestipalkin ollessa näkyvissä muotoja sisältävä kortti tai VSD-alue odottaa perusmuodon tai taivutusmuodon valintaa ennen viestiin lisäämistä. Valinta säilyttää kuvan tai VSD-pikkukuvan ja sulkee valitsimen. Valitsin kuuluu myös skannauskohteisiin.
+- Käännetyn viestipalkin sekvenssi odottaa 550 ms, näyttää suuremman lukunäkymän ja seuraa TTS:n aloituspalautetta tai oman äänitteen käynnistymistä. Lopussa on 500 ms lukuviive. Uusi napautus, muokkaus tai näkymän poistuminen peruu toiston.

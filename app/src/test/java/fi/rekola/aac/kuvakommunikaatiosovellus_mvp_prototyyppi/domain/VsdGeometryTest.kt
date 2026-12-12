@@ -4,6 +4,41 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VsdGeometryTest {
+    @Test fun newRectanglesHaveLargeMinimumSizeEvenAtImageEdges() {
+        for (point in listOf(VsdPoint(0f, 0f), VsdPoint(.5f, .5f), VsdPoint(1f, 1f))) {
+            val shape = VsdGeometry.initialRectangle(point, point)
+            assertEquals(.32f, shape.width, .00001f)
+            assertEquals(.28f, shape.height, .00001f)
+            assertTrue(shape.x >= 0 && shape.x + shape.width <= 1f)
+            assertTrue(shape.y >= 0 && shape.y + shape.height <= 1f)
+        }
+        val large = VsdGeometry.initialRectangle(VsdPoint(.1f, .1f), VsdPoint(.9f, .8f))
+        assertEquals(.8f, large.width, .00001f)
+        assertEquals(.7f, large.height, .00001f)
+    }
+
+    @Test fun newCirclesClampLargeRadiusInsideBothImageOrientations() {
+        for ((w, h) in listOf(400f to 200f, 200f to 400f)) {
+            val image = VsdImageRect(20f, 30f, w, h)
+            for (point in listOf(VsdPoint(0f, 0f), VsdPoint(.5f, .5f), VsdPoint(1f, 1f))) {
+                val shape = VsdGeometry.initialCircle(point, point, image)
+                assertEquals(.18f, shape.radius, .00001f)
+                val b = VsdGeometry.bounds(shape, image)
+                assertTrue(b.x >= image.x - .001f && b.y >= image.y - .001f)
+                assertTrue(b.x + b.width <= image.x + w + .001f)
+                assertTrue(b.y + b.height <= image.y + h + .001f)
+            }
+        }
+    }
+
+    @Test fun nearestHandleWinsWithinFull32PixelRadiusInsteadOfMovingRegion() {
+        val handles = listOf(0f to 0f, 50f to 0f, 100f to 0f)
+        assertEquals(1, VsdGeometry.nearestHandle(handles, 30f, 0f, 32f))
+        assertEquals(0, VsdGeometry.nearestHandle(handles, 0f, 32f, 32f))
+        assertNull(VsdGeometry.nearestHandle(handles, 0f, 32.1f, 32f))
+        assertNull(VsdGeometry.nearestHandle(emptyList(), 0f, 0f, 32f))
+    }
+
     @Test fun thumbnailBoundsIncludeMarginAndClampAllShapes() {
         val box = VsdGeometry.thumbnailBounds(VsdHotspotCoords.Rectangle(.1f, .2f, .3f, .4f), 400f, 200f)
         assertEquals(.03f, box.x, .00001f)

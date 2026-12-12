@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -226,6 +227,8 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                 openDeviceSettings(context, Settings.ACTION_SOUND_SETTINGS,
                     "Laitteen värinäasetuksia tai asetuksia ei voitu avata.", viewModel::reportExternalError)
             }
+            Text("Tarkista avautuvasta valikosta Värinä ja kosketuspalaute.",
+                Modifier.fillMaxWidth(), maxLines = 1, style = MaterialTheme.typography.bodySmall)
 
             SectionHeading("Ääni ja puhe")
             SettingSlider("Äänenvoimakkuus", settings.globalAudioVolume, 0f..1f, 9,
@@ -319,6 +322,8 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                 openDeviceSettings(context, Settings.ACTION_DISPLAY_SETTINGS,
                     "Laitteen näyttöasetuksia tai asetuksia ei voitu avata.", viewModel::reportExternalError)
             }
+            Text("Valitse avautuvasta valikosta Näytön aikakatkaisu.",
+                Modifier.fillMaxWidth(), maxLines = 1, style = MaterialTheme.typography.bodySmall)
             SettingChoices("Pidä näyttö päällä", settings.keepScreenOnMode,
                 listOf(KeepScreenOnMode.OFF to "Pois",
                     KeepScreenOnMode.ALWAYS to "Aina päällä",
@@ -416,7 +421,7 @@ private fun SettingSwitch(label: String, checked: Boolean, enabled: Boolean, onC
             .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
             .semantics { stateDescription = if (checked) "Käytössä" else "Ei käytössä" },
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text(label, Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = null, enabled = enabled, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp))
@@ -462,7 +467,7 @@ private fun SettingSlider(
     var draft by remember(value) { mutableFloatStateOf(value) }
     val interaction = remember { MutableInteractionSource() }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("$label: ${valueText(draft)}")
+        Text("$label: ${valueText(draft)}", Modifier.padding(horizontal = 24.dp))
         Slider(
             value = draft.coerceIn(range.start, range.endInclusive),
             onValueChange = { draft = it },
@@ -474,7 +479,8 @@ private fun SettingSlider(
                 SliderDefaults.Thumb(interactionSource = interaction, enabled = enabled,
                     modifier = Modifier.heightIn(min = 48.dp))
             },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
+                .systemGestureExclusion().heightIn(min = 48.dp).semantics {
                 contentDescription = label
                 stateDescription = valueText(draft)
             },

@@ -51,15 +51,18 @@ class UsageViewModel(
     val scanController = ScanController(viewModelScope, ::activateScanTarget)
     private var usageVisible = false
     private var scanBlocked = false
+    private var sentenceJob: Job? = null
+    private var sequenceId = 0L
 
     fun setUsageVisible(visible: Boolean) {
         usageVisible = visible
         refreshScan()
-        if (!visible) resetInput()
+        if (!visible) { resetInput(); cancelMessagePlayback(); dismissWordForms() }
     }
 
     fun setScanBlocked(blocked: Boolean) {
         scanBlocked = blocked
+        if (blocked) cancelMessagePlayback()
         resetInput()
         refreshScan()
     }
@@ -70,7 +73,10 @@ class UsageViewModel(
         val s = uiState.value
         val targets = buildList {
             if (s.isReady) {
-                if (s.categoriesVisible) {
+                if (s.pendingMessage != null) {
+                    addAll(wordFormOptions().indices.map { "form:$it" })
+                    add("closeForms")
+                } else if (s.categoriesVisible) {
                     addAll(s.allFolders.map { "category:${it.folder.id}" })
                     add("closeCategories")
                 } else {
@@ -89,7 +95,7 @@ class UsageViewModel(
                 }
             }
         }
-        scanController.configure(s.currentFolderId to s.categoriesVisible, targets,
+        scanController.configure(Triple(s.currentFolderId, s.categoriesVisible, s.pendingMessage), targets,
             usageVisible && !scanBlocked && s.settings.scanModeEnabled && s.isReady,
             s.settings.scanMethod, s.settings.scanIntervalMs)
     }
@@ -112,6 +118,8 @@ class UsageViewModel(
             "removeLast" -> removeLastMessageCard()
             "clearMessage" -> clearMessageBar()
             "flipMessage" -> flipMessageBar()
+            "form" -> wordFormOptions().getOrNull(key.substringAfter(':').toInt())?.let(::accessibleWordForm)
+            "closeForms" -> dismissWordForms()
         }
     }
 
@@ -128,11 +136,19 @@ class UsageViewModel(
                 observe(repository.settings) { settings ->
                     copy(settings = settings, enlargedCard = enlargedCard.takeUnless {
                         settings.enlargeSpeed == EnlargeSpeed.OFF
+                    }, pendingMessage = pendingMessage.takeIf {
+                        settings.showMessageBar && settings.wordSupportMode == WordSupportMode.INFLECTIONS
                     })
                 }
                 observe(repository.observeCoreWords()) { copy(coreWords = it) }
                 observe(repository.observeActiveFolders()) { copy(allFolders = it) }
-                observe(audio.state) { copy(audioState = it) }
+                observe(audio.state) { playback ->
+                    copy(audioState = playback, messagePlaybackIndex = when {
+                        playback.sequenceId == sequenceId -> playback.playbackIndex
+                        messagePresentation && !playback.isSpeaking && playback.errorMessage == null -> messagePlaybackIndex
+                        else -> null
+                    })
+                }
                 folderId.collectLatest { id ->
                     combine(
                         repository.observeFolder(id),
@@ -182,6 +198,8 @@ class UsageViewModel(
 
     fun releaseFolder(pointerId: Long, folder: FolderWithImages, held: Boolean = false) =
         activate(pointerId, held) {
+            cancelMessagePlayback()
+            dismissWordForms()
             openFolder(folder.folder.id)
             val settings = uiState.value.settings
             if (settings.wordSupportMode == WordSupportMode.SYLLABLES) {
@@ -215,13 +233,22 @@ class UsageViewModel(
     fun accessibleHotspot(hotspot: VsdHotspotEntity) = accessible { releaseHotspot(it, hotspot) }
 
     fun releaseWordForm(pointerId: Long, form: String, held: Boolean = false) = activate(pointerId, held) {
-        val source = uiState.value.supportedCard
-        if (source != null && form in uiState.value.wordForms.inflections) {
+        val pending = uiState.value.pendingMessage
+        val source = pending?.card
+        if (source != null && form in wordFormOptions()) {
+            dismissWordForms()
             selectCard(source.copy(card = source.card.copy(
                 label = form, speechText = form, audioPath = null, audioStartMs = 0, audioEndMs = 0,
-            )), preserveForms = true)
+                wordForms = null,
+            )), preserveForms = true, thumbnail = pending.thumbnail)
         }
     }
+
+    fun wordFormOptions(): List<String> = uiState.value.pendingMessage?.let {
+        (listOf(it.card.card.label) + uiState.value.wordForms.inflections).filter(String::isNotBlank).distinct()
+    }.orEmpty()
+
+    fun dismissWordForms() = mutableState.update { it.copy(pendingMessage = null) }
 
     /** Apuvälineen aktivointi on jo valmis painallus: kesto ohitetaan, muut estot säilyvät. */
     fun accessibleCard(card: CardWithImages) = accessible { releaseCard(it, card) }
@@ -258,6 +285,7 @@ class UsageViewModel(
         addToMessage: Boolean = true, thumbnail: VsdThumbnail? = null,
         syllablePlayback: (suspend () -> Unit)? = null) {
         val settings = uiState.value.settings
+        cancelMessagePlayback()
         var syllableCount = 0
         val forms = try {
             val parsed = wordFormsParser.parse(card.card.wordForms)
@@ -265,15 +293,19 @@ class UsageViewModel(
                 card.card.speechText?.takeIf(String::isNotBlank) ?: card.card.label, parsed,
             )
             syllableCount = words.sumOf { it.size }
-            parsed.copy(syllables = FinnishSyllabifier.display(words))
+            parsed.copy(syllables = FinnishSyllabifier.display(words),
+                inflections = parsed.inflections.map(String::trim).filter(String::isNotBlank).distinct())
         } catch (error: IllegalArgumentException) {
             report("Sanan muotoja ei voitu näyttää.", error)
             WordForms()
         }
+        val pending = settings.showMessageBar && addToMessage &&
+            settings.wordSupportMode == WordSupportMode.INFLECTIONS && forms.inflections.isNotEmpty()
         mutableState.update {
             it.copy(
-                messageItems = if (settings.showMessageBar && addToMessage)
+                messageItems = if (settings.showMessageBar && addToMessage && !pending)
                     it.messageItems + MessageItem(card, thumbnail) else it.messageItems,
+                pendingMessage = MessageItem(card, thumbnail).takeIf { pending },
                 supportedCard = if (preserveForms) it.supportedCard else card,
                 wordForms = if (preserveForms) it.wordForms else forms,
             )
@@ -322,28 +354,57 @@ class UsageViewModel(
 
     private fun navigate(id: Long, history: List<Long>) {
         if (id == uiState.value.currentFolderId) return
+        cancelMessagePlayback()
         mutableState.update {
             it.copy(currentFolderId = id, folderBackStack = history, isLoading = true,
                 currentFolder = null, folders = emptyList(), cards = emptyList(), hotspots = emptyList(),
-                supportedCard = null, wordForms = WordForms(), enlargedCard = null)
+                supportedCard = null, wordForms = WordForms(), enlargedCard = null, pendingMessage = null)
         }
         folderId.value = id
     }
 
-    fun removeLastMessageCard() = mutableState.update { it.copy(messageItems = it.messageItems.dropLast(1)) }
-    fun clearMessageBar() = mutableState.update { it.copy(messageItems = emptyList()) }
-    fun flipMessageBar() = mutableState.update { it.copy(isMessageFlipped = !it.isMessageFlipped) }
+    fun removeLastMessageCard() {
+        cancelMessagePlayback()
+        mutableState.update { it.copy(messageItems = it.messageItems.dropLast(1)) }
+    }
+    fun clearMessageBar() {
+        cancelMessagePlayback()
+        dismissWordForms()
+        mutableState.update { it.copy(messageItems = emptyList()) }
+    }
+    fun flipMessageBar() {
+        cancelMessagePlayback()
+        mutableState.update { it.copy(isMessageFlipped = !it.isMessageFlipped) }
+    }
+
+    private fun cancelMessagePlayback() {
+        sentenceJob?.cancel()
+        sentenceJob = null
+        sequenceId++
+        mutableState.update { it.copy(messagePresentation = false, messagePlaybackIndex = null) }
+    }
 
     fun speakSentence() {
         val cards = uiState.value.messageBarCards.map { it.card }
         if (cards.isEmpty()) return
-        viewModelScope.launch {
+        if (sentenceJob?.isActive == true) { cancelMessagePlayback(); return }
+        val id = ++sequenceId
+        val flipped = uiState.value.isMessageFlipped
+        sentenceJob = viewModelScope.launch {
             try {
-                audio.speakSequence(cards)
+                audio.stop()
+                if (flipped) delay(550)
+                mutableState.update { it.copy(messagePresentation = flipped) }
+                audio.speakMessageSequence(cards, id)
+                if (flipped && uiState.value.audioState.errorMessage == null) delay(500)
             } catch (error: IOException) {
                 report("Lauseen toistaminen epäonnistui.", error)
             } catch (error: IllegalStateException) {
                 report("Lauseen toistaminen epäonnistui.", error)
+            } finally {
+                if (sequenceId == id) mutableState.update {
+                    it.copy(messagePresentation = false, messagePlaybackIndex = null)
+                }
             }
         }
     }
@@ -351,17 +412,19 @@ class UsageViewModel(
     fun resetInput() = inputGuard.reset()
 
     fun onBackupRestored() {
+        cancelMessagePlayback()
         resetInput()
         enlargement?.cancel()
         mutableState.update {
             it.copy(messageItems = emptyList(), isMessageFlipped = false,
                 supportedCard = null, wordForms = WordForms(), enlargedCard = null, errorMessage = null,
-                categoriesVisible = false)
+                categoriesVisible = false, pendingMessage = null)
         }
         goHome()
     }
 
     override fun onCleared() {
+        cancelMessagePlayback()
         scanController.pause()
         inputGuard.reset()
     }

@@ -19,7 +19,8 @@ import java.io.File
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
-    private val database = Room.databaseBuilder(appContext, AppDatabase::class.java, "aac.db").build()
+    private val database = Room.databaseBuilder(appContext, AppDatabase::class.java, "aac.db")
+        .addMigrations(AppDatabase.MIGRATION_1_2).build()
     private val settingsDataStore = SettingsDataStore(appContext.aacSettingsDataStore)
     val repository = AacRepository(database, settingsDataStore)
     val mediaStorageManager = MediaStorageManager(appContext)

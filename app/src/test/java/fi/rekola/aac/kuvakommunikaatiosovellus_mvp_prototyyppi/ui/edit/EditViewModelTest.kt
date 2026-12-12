@@ -41,6 +41,24 @@ class EditViewModelTest {
     @After fun tearDown() { store.clear(); Dispatchers.resetMain() }
     private fun start() { vm.startSession(2); }
 
+    @Test fun `rotating selected layer preserves others and cancel removes only new image`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.newContent(false)
+        vm.addImages(listOf("images/original.jpg", "icon:home"))
+        val original = vm.uiState.value.draft!!.images
+        vm.updateSelectedImage { it.copy(scale = 1.7f, offsetX = .2f, offsetY = -.3f) }
+        vm.rotateSelectedImage("images/rotated.png")
+        val draft = vm.uiState.value.draft!!
+        assertEquals("images/rotated.png", draft.selectedImage?.imagePath)
+        assertEquals(1.7f, draft.selectedImage!!.scale, .00001f)
+        assertEquals(.3f, draft.selectedImage!!.offsetX, .00001f)
+        assertEquals(.2f, draft.selectedImage!!.offsetY, .00001f)
+        assertEquals(original[1], draft.images[1])
+        vm.cancelEditor(); runCurrent()
+        assertTrue("images/rotated.png" in deletedFiles)
+        assertFalse("icon:home" in deletedFiles)
+    }
+
     @Test fun `six core cards prevent a seventh but allow unpinning`() = runTest(dispatcher) {
         val template = repository.cards.value.last()
         repository.cards.value = repository.cards.value.filterNot { it.card.isCoreWord } +

@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -142,7 +143,8 @@ fun VsdEditorScreen(
         }
     }
     if (camera) {
-        CameraCaptureScreen(storage, { vm.setVsdBackground(it); camera = false }, { camera = false })
+        CameraCaptureScreen(storage, { vm.setVsdBackground(it); camera = false }, { camera = false },
+            mode = CameraCaptureMode.VSD_SCENE)
         return
     }
     BoxWithConstraints(Modifier.fillMaxSize().imePadding().then(input.outsideTouchModifier())) {
@@ -183,13 +185,7 @@ fun VsdEditorScreen(
                             selectedId = row.id; input.dismiss()
                         }, { if (!blocked) { selectedId = row.id; input.dismiss() } }) })
                     val background = folder.vsdBgPath
-                    if (background != null && !background.startsWith("icon:")) {
-                        EditButton("Käännä kuvaa 90°", Icons.Default.Rotate90DegreesCw, !blocked, Modifier.fillMaxWidth()) {
-                            vm.mediaAction("Taustakuvan kääntäminen epäonnistui.") {
-                                withContext(NonCancellable) { vm.rotateVsdBackground(storage.rotateImageClockwise(background)) }
-                            }
-                        }
-                    }
+                    RotateImageButton(background, !blocked, vm, storage, vm::rotateVsdBackground)
                     if (adjusting != null) {
                         Text("Hienosäädä aluetta #${active.indexOfFirst { it.id == adjusting.id } + 1}: ${adjusting.label}. " +
                             "Raahaa kahvoista kokoa tai muotoa, tai raahaa aluetta sen sisältä. " +
@@ -222,7 +218,7 @@ fun VsdEditorScreen(
                     if (tool != null) {
                         EditButton("Lisää valittu muoto kuvan keskelle", Icons.Default.Add, !blocked, Modifier.fillMaxWidth()) {
                             val coords = when (tool) {
-                                "CIRCLE" -> VsdHotspotCoords.Circle(.5f, .5f, .15f)
+                                "CIRCLE" -> VsdHotspotCoords.Circle(.5f, .5f, .18f)
                                 "FREEFORM" -> VsdHotspotCoords.Freeform(listOf(VsdPoint(.3f, .3f), VsdPoint(.7f, .3f), VsdPoint(.5f, .7f)))
                                 else -> VsdHotspotCoords.Rectangle(.3f, .3f, .4f, .4f)
                             }
@@ -279,6 +275,34 @@ fun VsdEditorScreen(
                     Modifier.fillMaxWidth().then(panelInput.fieldModifier()), enabled = !blocked, singleLine = true,
                     label = { Text("Tekstivastine") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = panelInput.keyboardActions)
+                val forms = remember(selected.wordForms) {
+                    try { WordFormsParser.parse(selected.wordForms) }
+                    catch (error: IllegalArgumentException) { null }
+                }
+                if (forms == null) {
+                    Text("Sanamuotojen rakenne on virheellinen.", color = MaterialTheme.colorScheme.error)
+                    EditButton("Tyhjennä sanamuodot", Icons.Default.Delete, !blocked) {
+                        vm.updateHotspot(selected.id) { it.copy(wordForms = null) }
+                    }
+                } else {
+                    key(selected.id) {
+                        var inflections by remember { mutableStateOf(forms.inflections.joinToString(", ")) }
+                        OutlinedTextField(inflections, { value ->
+                            inflections = value
+                            vm.updateHotspot(selected.id) { it.copy(wordForms = WordFormsParser.format(
+                                forms.copy(inflections = value.split(',').map(String::trim).filter(String::isNotBlank)))) }
+                        }, Modifier.fillMaxWidth().then(panelInput.fieldModifier()), enabled = !blocked,
+                            label = { Text("Taivutusmuodot pilkulla erotettuina") },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = panelInput.keyboardActions)
+                    }
+                    OutlinedTextField(forms.syllables, { value ->
+                        vm.updateHotspot(selected.id) { it.copy(wordForms = WordFormsParser.format(forms.copy(syllables = value))) }
+                    }, Modifier.fillMaxWidth().then(panelInput.fieldModifier()), enabled = !blocked,
+                        label = { Text("Tavutus (esimerkiksi ve-si)") },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = panelInput.keyboardActions)
+                }
                 Text(if (selected.audioPath == null) "Äänivastine: suomenkielinen puhesynteesi" else "Äänivastine: oma äänite")
                 (recording.errorMessage ?: playback.errorMessage)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 EditButton("Esikuuntele", Icons.Default.PlayArrow, !blocked, Modifier.fillMaxWidth()) {
@@ -386,18 +410,21 @@ private fun HotspotPositionControls(row: VsdHotspotEntity, enabled: Boolean, cha
         EditButton("Alas", Icons.Default.KeyboardArrowDown, enabled, Modifier.weight(1f)) { change(shifted(0f, .02f)) }
     }
     if (coords is VsdHotspotCoords.Rectangle) {
-        Text("Leveys")
+        Text("Leveys", Modifier.padding(horizontal = 24.dp))
         Slider(coords.width, { change(coords.copy(width = it)) },
-            Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Alueen leveys" },
+            Modifier.padding(horizontal = 24.dp).systemGestureExclusion().heightIn(min = 48.dp)
+                .semantics { contentDescription = "Alueen leveys" },
             enabled = enabled, valueRange = minOf(.001f, 1 - coords.x)..(1 - coords.x))
-        Text("Korkeus")
+        Text("Korkeus", Modifier.padding(horizontal = 24.dp))
         Slider(coords.height, { change(coords.copy(height = it)) },
-            Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Alueen korkeus" },
+            Modifier.padding(horizontal = 24.dp).systemGestureExclusion().heightIn(min = 48.dp)
+                .semantics { contentDescription = "Alueen korkeus" },
             enabled = enabled, valueRange = minOf(.001f, 1 - coords.y)..(1 - coords.y))
     } else if (coords is VsdHotspotCoords.Circle) {
-        Text("Ympyrän säde")
+        Text("Ympyrän säde", Modifier.padding(horizontal = 24.dp))
         Slider(coords.radius, { change(coords.copy(radius = it)) },
-            Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Ympyrän säde" },
+            Modifier.padding(horizontal = 24.dp).systemGestureExclusion().heightIn(min = 48.dp)
+                .semantics { contentDescription = "Ympyrän säde" },
             enabled = enabled, valueRange = .001f..minOf(coords.cx, 1 - coords.cx, coords.cy, 1 - coords.cy).coerceAtLeast(.001f))
     }
 }

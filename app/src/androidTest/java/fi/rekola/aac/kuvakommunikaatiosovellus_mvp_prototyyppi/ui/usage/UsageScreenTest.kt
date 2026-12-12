@@ -95,7 +95,7 @@ class UsageScreenTest {
         compose.onNodeWithContentDescription("Kansio: Ruoka ja juoma").performClick()
         compose.onNodeWithContentDescription("Kuvakortti: Vesi").performClick()
         compose.onNodeWithContentDescription("Kuvakortti: vettä").performClick()
-        compose.onNodeWithContentDescription("Toista lause: Vesi vettä").assertExists()
+        compose.onNodeWithContentDescription("Toista lause: vettä").assertExists()
         compose.activityRule.scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
         compose.waitUntil(10_000) {
             compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE

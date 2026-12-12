@@ -43,7 +43,7 @@ class BackupArchiveServiceTest {
             scale = 1.5f, offsetX = .2f, offsetY = -.3f, sortOrder = 3),
             KuvaresurssiEntity(9, folderId = 20, imagePath = "icon:home")),
         listOf(VsdHotspotEntity(10, 30, 20, "Koti", "audio/hotspot.m4a",
-            "RECT", "[0,0,1,1]", false, 5)),
+            "RECT", "[0,0,1,1]", false, 5, wordForms = """{"syllables":"ko-ti","inflections":["kotiin","kotona"]}""")),
     )
     private val expectedSettings = AppSettings(
         portraitColumns = 4, landscapeColumns = 7, showMessageBar = false, showMessageBarArrows = true,
@@ -100,15 +100,31 @@ class BackupArchiveServiceTest {
         val entries = unzip(zip)
         assertEquals(contents.mediaPaths + setOf("backup_data.json", "settings.json"), entries.keys)
         assertEquals(1, JSONObject(entries.getValue("backup_data.json").decodeToString()).getInt("schema_version"))
+        assertEquals(contents.hotspots.single().wordForms,
+            JSONObject(entries.getValue("backup_data.json").decodeToString())
+                .getJSONArray("vsd_hotspot").getJSONObject(0).getString("word_forms"))
         fixture.database.contents = BackupContents(emptyList(), emptyList(), emptyList(), emptyList())
         fixture.settings.update { AppSettings() }
         fixture.storage.deleteFiles(contents.mediaPaths)
         fixture.service.restoreArchive(ByteArrayInputStream(zip))
         assertEquals(expectedSettings, fixture.settings.settings.first())
         val restored = fixture.database.contents
+        assertEquals(contents.hotspots.single().wordForms, restored.hotspots.single().wordForms)
         assertEquals(listOf(1L, 20L, 30L), restored.folders.map { it.id })
         val reversePaths = restored.mediaPaths.associateWith { restoredPath ->
             contents.mediaPaths.single { old -> fixture.storage.resolve(restoredPath).readText() == "sisältö:$old" }
+        }
+
+        @Test fun legacyHotspotsWithoutFormsStillRestoreAndInvalidFormsAreRejected() {
+            val legacy = JSONObject(BackupJson.encode(contents))
+            legacy.getJSONArray("vsd_hotspot").getJSONObject(0).remove("word_forms")
+            assertNull(BackupJson.decode(legacy.toString()).hotspots.single().wordForms)
+            legacy.getJSONArray("vsd_hotspot").getJSONObject(0).put("word_forms", """{"inflections":42}""")
+            try {
+                BackupJson.decode(legacy.toString())
+                fail("Virheelliset sanamuodot hyväksyttiin.")
+            } catch (_: IllegalArgumentException) {
+            }
         }
         assertEquals(BackupJson.validate(contents), restored.mapMedia(reversePaths))
         assertTrue(fixture.work.listFiles()!!.isEmpty())

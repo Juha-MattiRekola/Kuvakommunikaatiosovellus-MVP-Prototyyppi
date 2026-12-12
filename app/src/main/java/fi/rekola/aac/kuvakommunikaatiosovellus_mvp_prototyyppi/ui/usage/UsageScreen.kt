@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
@@ -66,7 +67,9 @@ fun UsageScreen(
     LaunchedEffect(state.currentFolderId, categories) { lastExitPress = null }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     BackHandler(!categories) {
-        if (state.canGoBack) {
+        if (state.pendingMessage != null) {
+            viewModel.dismissWordForms()
+        } else if (state.canGoBack) {
             lastExitPress = null
             viewModel.goBack()
         } else {
@@ -116,7 +119,7 @@ fun UsageScreen(
                             VsdUsageView(state, viewModel, Modifier.weight(1f).fillMaxWidth())
                         else CommunicationGrid(state, viewModel, landscape, Modifier.weight(1f))
                         if (state.settings.wordSupportMode == WordSupportMode.INFLECTIONS &&
-                            state.supportedCard != null && state.wordForms.inflections.isNotEmpty()
+                            state.pendingMessage != null
                         ) {
                             WordFormsRow(state, viewModel)
                         } else if (state.settings.wordSupportMode == WordSupportMode.SYLLABLES &&
@@ -236,25 +239,31 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 
 @Composable
 private fun WordFormsRow(state: UsageUiState, vm: UsageViewModel) {
-    val source = state.supportedCard ?: return
+    val source = state.pendingMessage?.card ?: return
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
+    Text("Valitse sanamuoto", Modifier.padding(horizontal = 8.dp)
+        .semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.titleMedium)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         if (state.settings.showGridScrollArrows) AacIconButton(
             "Selaa sanamuotoja vasemmalle", Icons.Default.ChevronLeft, scroll.canScrollBackward,
         ) { scope.launch { scroll.animateScrollBy(-scroll.viewportSize.toFloat()) } }
         Row(Modifier.weight(1f).horizontalScroll(scroll).padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            state.wordForms.inflections.forEach { form ->
+            vm.wordFormOptions().forEachIndexed { index, form ->
                 PictureCardTile(
                     source.copy(card = source.card.copy(label = form)),
                     AacActivation(vm::beginPress, vm::cancelPress,
                         { vm.releaseWordForm(it, form) }, { vm.accessibleWordForm(form) },
                         { vm.releaseWordForm(it, form, held = true) }),
                     state.settings.minPressDurationMs,
-                    Modifier.widthIn(min = 96.dp, max = 180.dp).heightIn(min = 48.dp),
+                    Modifier.widthIn(min = 96.dp, max = 180.dp).heightIn(min = 56.dp)
+                        .scanHighlight(state.scanKey == "form:$index"),
                     showImage = false, compact = true,
                 )
+            }
+            Box(Modifier.scanHighlight(state.scanKey == "closeForms")) {
+                AacIconButton("Sulje sanamuodot", Icons.Default.Close, onClick = vm::dismissWordForms)
             }
         }
         if (state.settings.showGridScrollArrows) AacIconButton(
@@ -359,7 +368,7 @@ private fun NavigationBar(state: UsageUiState, vm: UsageViewModel, vertical: Boo
     val extra = coreWords - primary.toSet()
     // Skannauksessa ponnahdusvalikko ei toimi laitteistokytkimillä, joten kaikki sanat näytetään suoraan.
     val inlineExtra = state.settings.scanModeEnabled
-    val entryHeight = if (landscape) 64.dp else 76.dp
+    val entryHeight = if (inlineExtra) 96.dp else if (landscape) 64.dp else 76.dp
     Surface(tonalElevation = 2.dp) {
         val navButton: @Composable (String, androidx.compose.ui.graphics.vector.ImageVector, String, Modifier, () -> Unit) -> Unit =
             { label, icon, key, modifier, onClick ->
@@ -367,15 +376,18 @@ private fun NavigationBar(state: UsageUiState, vm: UsageViewModel, vertical: Boo
                     modifier = modifier.heightIn(min = 56.dp).scanHighlight(state.scanKey == key),
                     contentPadding = PaddingValues(4.dp)) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(icon, null)
-                        Text(label, maxLines = 1, style = MaterialTheme.typography.labelLarge,
+                        Icon(icon, null, if (inlineExtra) Modifier.requiredSize(36.dp) else Modifier.size(24.dp))
+                        Text(label, maxLines = if (inlineExtra) 2 else 1, softWrap = true,
+                            style = if (inlineExtra) MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 14.sp)
+                            else MaterialTheme.typography.labelLarge,
                             textAlign = TextAlign.Center)
                     }
                 }
             }
         val coreTile: @Composable (CardWithImages, Modifier) -> Unit = { card, modifier ->
             PictureCardTile(card, cardActivation(vm, card), state.settings.minPressDurationMs,
-                modifier.scanHighlight(state.scanKey == "core:${card.card.id}"), compact = true)
+                modifier.scanHighlight(state.scanKey == "core:${card.card.id}"), compact = true,
+                scanningSymbol = inlineExtra)
         }
         val moreWords: @Composable (Modifier) -> Unit = { modifier ->
             var open by remember { mutableStateOf(false) }
@@ -389,7 +401,7 @@ private fun NavigationBar(state: UsageUiState, vm: UsageViewModel, vertical: Boo
                     extra.forEach { card ->
                         DropdownMenuItem(
                             text = { Text(card.card.label, style = MaterialTheme.typography.titleMedium) },
-                            leadingIcon = { AacImage(card.images, Modifier.size(40.dp)) },
+                            leadingIcon = { AacImage(card.images, Modifier.requiredSize(40.dp)) },
                             onClick = { open = false; vm.accessibleCard(card) },
                             modifier = Modifier.heightIn(min = 56.dp)
                                 .semantics { contentDescription = "Kuvakortti: ${card.card.label}" },

@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -194,6 +195,9 @@ fun CardFolderEditorScreen(
             }
             if (draft.images.isNotEmpty()) {
                 ImageSelector(draft, !blocked, vm::selectImage)
+                draft.selectedImage?.let {
+                    RotateImageButton(it.imagePath, !blocked, vm, storage, vm::rotateSelectedImage)
+                }
                 EditButton("Poista kuva", Icons.Default.Delete, !blocked, Modifier.fillMaxWidth()) {
                     vm.removeSelectedImage()
                 }
@@ -204,15 +208,18 @@ fun CardFolderEditorScreen(
                 ColorPalette("Reunaväri", card.borderColor, !blocked) { color ->
                     vm.updateDraft { d -> d.copy(card = card.copy(borderColor = color)) }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Kiinnitä ydinsanoihin")
+                        if (!state.canToggleCore) Text(
+                            fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.CoreWordPolicy.LIMIT_MESSAGE)
+                    }
                     Switch(card.isCoreWord, { value -> vm.updateDraft { d -> d.copy(card = card.copy(isCoreWord = value)) } },
                         Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .semantics { contentDescription = "Kiinnitä ydinsanoihin" },
                         enabled = !blocked && state.canToggleCore)
-                    Text("Kiinnitä ydinsanoihin")
                 }
-                if (!state.canToggleCore) Text(
-                    fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.CoreWordPolicy.LIMIT_MESSAGE)
                 ValueSlider("Äänenvoimakkuus", card.audioVolume, 0f..1f, !blocked) { value ->
                     vm.updateDraft { d -> d.copy(card = card.copy(audioVolume = value)) }
                 }
@@ -248,12 +255,14 @@ fun CardFolderEditorScreen(
                 val duration = draft.audioDurationMs.coerceAtMost(Int.MAX_VALUE.toLong()).toFloat()
                 val start = draft.audioStartMs.toFloat().coerceIn(0f, (duration - 1f).coerceAtLeast(0f))
                 val end = (if (draft.audioEndMs == 0) duration else draft.audioEndMs.toFloat()).coerceIn(start + 1f, duration)
-                Text("Äänitteen rajaus: ${timestamp(start.toLong())} – ${timestamp(end.toLong())}")
+                Text("Äänitteen rajaus: ${timestamp(start.toLong())} – ${timestamp(end.toLong())}",
+                    Modifier.padding(horizontal = 24.dp))
                 RangeSlider(start..end, { range ->
                     val first = range.start.roundToInt().coerceAtMost(duration.toInt() - 1)
                     val last = range.endInclusive.roundToInt().coerceAtLeast(first + 1)
                     vm.updateDraft { it.withAudio(it.audioPath, first, last) }
-                }, Modifier.fillMaxWidth().heightIn(min = 64.dp).semantics { contentDescription = "Äänitteen alku- ja loppukohta" },
+                }, Modifier.fillMaxWidth().padding(horizontal = 24.dp).systemGestureExclusion()
+                    .heightIn(min = 64.dp).semantics { contentDescription = "Äänitteen alku- ja loppukohta" },
                     enabled = !blocked, valueRange = 0f..duration)
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     EditButton("Alku aiemmaksi", Icons.Default.ChevronLeft, !blocked, Modifier.fillMaxWidth()) {
@@ -322,6 +331,9 @@ fun CardFolderEditorScreen(
                         ImageSelector(draft, !blocked, vm::selectImage)
                         Text("Säädät valittua kuvaa. Esikatselussa näkyvät kaikki kuvat.")
                         DraftPreview(draft, vm, Modifier.fillMaxWidth().height(previewHeight), !blocked)
+                        draft.selectedImage?.let {
+                            RotateImageButton(it.imagePath, !blocked, vm, storage, vm::rotateSelectedImage)
+                        }
                         ImageControls(draft, vm, !blocked)
                     }
                     Button({ crop = false }, Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("OK") }
@@ -419,9 +431,10 @@ private fun ImageControls(draft: ContentDraft, vm: EditViewModel, enabled: Boole
 @Composable
 private fun ValueSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, enabled: Boolean, change: (Float) -> Unit) {
     Column {
-        Text("$label: ${"%.2f".format(value)}")
+        Text("$label: ${"%.2f".format(value)}", Modifier.padding(horizontal = 24.dp))
         Slider(value.coerceIn(range.start, range.endInclusive), change,
-            Modifier.heightIn(min = 48.dp).semantics { contentDescription = label },
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp).systemGestureExclusion()
+                .heightIn(min = 48.dp).semantics { contentDescription = label },
             enabled = enabled, valueRange = range)
     }
 }

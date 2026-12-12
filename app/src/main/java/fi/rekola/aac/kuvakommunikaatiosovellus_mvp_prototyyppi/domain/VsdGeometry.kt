@@ -6,6 +6,7 @@ import org.json.JSONTokener
 import org.json.JSONException
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.hypot
 
 data class VsdPoint(val x: Float, val y: Float) {
     init { require(x.isFinite() && y.isFinite() && x in 0f..1f && y in 0f..1f) { "Alueen piste on kuvan ulkopuolella." } }
@@ -47,6 +48,38 @@ sealed interface VsdHotspotCoords {
 }
 
 object VsdGeometry {
+    const val INITIAL_RECT_WIDTH = .32f
+    const val INITIAL_RECT_HEIGHT = .28f
+    const val INITIAL_CIRCLE_RADIUS = .18f
+
+    fun initialRectangle(a: VsdPoint, b: VsdPoint): VsdHotspotCoords.Rectangle {
+        val width = maxOf(abs(a.x - b.x), INITIAL_RECT_WIDTH).coerceAtMost(1f)
+        val height = maxOf(abs(a.y - b.y), INITIAL_RECT_HEIGHT).coerceAtMost(1f)
+        var x = minOf(a.x, b.x).coerceIn(0f, 1f - width)
+        var y = minOf(a.y, b.y).coerceIn(0f, 1f - height)
+        // Siirrä reunaa yhden liukulukuaskeleen verran sisään: vähimmäiskoko ei saa pienentyä pyöristyksessä.
+        if (width > 1f - x) x = Math.nextDown(x).coerceAtLeast(0f)
+        if (height > 1f - y) y = Math.nextDown(y).coerceAtLeast(0f)
+        return VsdHotspotCoords.Rectangle(x, y, width, height)
+    }
+
+    fun initialCircle(a: VsdPoint, b: VsdPoint, image: VsdImageRect): VsdHotspotCoords.Circle {
+        require(image.width > 0 && image.height > 0)
+        val side = min(image.width, image.height)
+        val radius = (hypot((b.x - a.x) * image.width, (b.y - a.y) * image.height) / side)
+            .coerceIn(INITIAL_CIRCLE_RADIUS, .5f)
+        val rx = radius * side / image.width
+        val ry = radius * side / image.height
+        return VsdHotspotCoords.Circle(a.x.coerceIn(rx, 1f - rx), a.y.coerceIn(ry, 1f - ry), radius)
+    }
+
+    /** Pisteet ovat näkymän pikseleitä, osumasäde muunnetaan dp:stä kutsuvassa näkymässä. */
+    fun nearestHandle(handles: List<Pair<Float, Float>>, x: Float, y: Float, hitRadius: Float): Int? {
+        require(hitRadius > 0)
+        return handles.indices.minByOrNull { hypot(handles[it].first - x, handles[it].second - y) }
+            ?.takeIf { hypot(handles[it].first - x, handles[it].second - y) <= hitRadius }
+    }
+
     fun thumbnailBounds(coords: VsdHotspotCoords, imageWidth: Float, imageHeight: Float,
         margin: Float = .07f): VsdImageRect {
         require(imageWidth.isFinite() && imageHeight.isFinite() && imageWidth > 0 && imageHeight > 0)
