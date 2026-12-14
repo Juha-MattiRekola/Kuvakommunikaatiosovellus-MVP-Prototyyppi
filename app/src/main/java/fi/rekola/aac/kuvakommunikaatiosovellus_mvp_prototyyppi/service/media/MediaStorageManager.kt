@@ -23,17 +23,18 @@ import kotlinx.coroutines.withContext
  * Roomiin tallennetaan vain palautettu suhteellinen polku, ei File.absolutePath-arvoa.
  * Tiedosto-operaatiot tehdään IO-säikeessä; File-konstruktori mahdollistaa tavalliset JVM-testit.
  */
-class MediaStorageManager(filesDir: File) {
+class MediaStorageManager(filesDir: File, private val imageReader: (File) -> Boolean = ::hasImageBounds) {
     constructor(context: Context) : this(context.applicationContext.filesDir)
 
     private val root = filesDir.canonicalFile
 
-    fun listImages(isReadableImage: (File) -> Boolean = ::hasImageBounds): List<String> {
+    fun listImages(isReadableImage: (File) -> Boolean = imageReader): List<String> {
         val directory = File(root, "images")
         if (!directory.exists()) return emptyList()
         require(directory.canonicalFile == directory && !Files.isSymbolicLink(directory.toPath())) {
             "Kuvakirjaston polku ei ole turvallinen."
         }
+
         try {
             Files.walk(directory.toPath()).use { paths ->
                 return paths.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
@@ -47,6 +48,10 @@ class MediaStorageManager(filesDir: File) {
             throw IOException("Kuvakirjastoa ei voitu lukea.", error.cause)
         }
     }
+
+    internal fun isLibraryImage(path: String, file: File): Boolean =
+        path.startsWith("images/") && path.substringAfterLast('.').lowercase() in IMAGE_EXTENSIONS &&
+            file.isFile && file.length() > 0 && imageReader(file)
 
     fun deleteLibraryImages(paths: Set<String>) {
         require(paths.isNotEmpty() && paths.all { it.startsWith("images/") }) { "Valitse kirjaston kuvat." }

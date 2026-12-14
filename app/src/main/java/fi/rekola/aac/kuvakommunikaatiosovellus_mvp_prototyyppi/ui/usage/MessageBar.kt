@@ -67,26 +67,33 @@ private val MessageIconSize = 32.dp
 
 @Composable
 internal fun MessageBar(state: UsageUiState, viewModel: UsageViewModel, onRequestEdit: (() -> Unit)? = null) {
-    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val configuration = LocalConfiguration.current
+    val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val scroll = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val presentation = state.messagePresentation
-    val itemWidth = if (presentation) 164.dp else 104.dp
-    val imageSize = if (presentation) 76.dp else if (landscape) 36.dp else 48.dp
+    val itemWidth = if (presentation) 192.dp else 112.dp
+    val imageSize = when {
+        presentation -> (configuration.screenHeightDp.dp * .27f).coerceIn(72.dp, 152.dp)
+        landscape -> 56.dp
+        else -> 76.dp
+    }
     val labelStyle = if (presentation) MaterialTheme.typography.titleLarge
         else if (landscape) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium
     val measurer = rememberTextMeasurer()
-    val labelWidth = with(density) { (itemWidth - 12.dp).roundToPx() }
+    val labelWidth = with(density) { (itemWidth - 8.dp).roundToPx() }
     val labels = state.messageItems.map { it.card.card.label }
     val labelHeight = remember(labels, labelStyle, labelWidth, measurer) {
         labels.maxOfOrNull {
             measurer.measure(it, labelStyle, constraints = Constraints(maxWidth = labelWidth)).size.height
         } ?: 0
     }
-    val contentHeight = maxOf(if (presentation) 172.dp else if (landscape) 84.dp else 112.dp,
-        imageSize + with(density) { labelHeight.toDp() } + 24.dp)
-        .coerceAtMost((LocalConfiguration.current.screenHeightDp.dp * .45f).coerceAtLeast(112.dp))
+    val maxContentHeight = (configuration.screenHeightDp.dp * (if (presentation) .58f else .45f))
+        .coerceAtLeast(112.dp)
+    val contentHeight = maxOf(if (presentation) 172.dp else if (landscape) 92.dp else 120.dp,
+        imageSize + with(density) { labelHeight.toDp() } + 18.dp)
+        .coerceAtMost(maxContentHeight)
     val scrollByCard: (Int) -> Unit = { direction ->
         scope.launch {
             val step = if (state.isMessageFlipped) -direction else direction
@@ -146,13 +153,17 @@ internal fun MessageBar(state: UsageUiState, viewModel: UsageViewModel, onReques
                             shape = RoundedCornerShape(12.dp),
                             border = androidx.compose.foundation.BorderStroke(if (active) 4.dp else 1.dp,
                                 if (active) Color(0xFF0D2B52) else Color(0xFF757575))) {
-                        Column(Modifier.width(itemWidth).fillMaxHeight().padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            val imageModifier = Modifier.requiredSize(imageSize)
-                            if (item.thumbnail != null) VsdMessageThumbnail(item.thumbnail, imageModifier)
-                            else AacImage(card.images, imageModifier)
-                            Text(card.card.label, Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                                textAlign = TextAlign.Center, softWrap = true, style = labelStyle)
-                        }
+                            BoxWithConstraints(Modifier.width(itemWidth).fillMaxHeight().padding(4.dp)) {
+                                val lineHeight = with(density) { labelStyle.lineHeight.toDp() }
+                                val availableImageSize = minOf(imageSize, maxWidth, (maxHeight - lineHeight).coerceAtLeast(0.dp))
+                                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    val imageModifier = Modifier.size(availableImageSize)
+                                    if (item.thumbnail != null) VsdMessageThumbnail(item.thumbnail, imageModifier)
+                                    else AacImage(card.images, imageModifier, symbolPadding = 1.dp)
+                                    Text(card.card.label, Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                                        textAlign = TextAlign.Center, softWrap = true, style = labelStyle)
+                                }
+                            }
                         }
                     }
                 }

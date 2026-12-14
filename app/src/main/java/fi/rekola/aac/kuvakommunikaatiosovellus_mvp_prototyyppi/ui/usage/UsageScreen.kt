@@ -14,6 +14,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
@@ -28,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.input.pointer.pointerInput
@@ -153,21 +155,30 @@ fun UsageScreen(
                     ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Takaisin edelliseen kansioon", Modifier.size(32.dp)) }
                     state.enlargedCard?.let { card ->
                         // Visuaalinen palaute ei peitä ruudukon kosketuksia eikä siirrä apuvälineen kohdistusta.
-                        Box(
-                            Modifier.align(Alignment.Center).widthIn(max = 360.dp).fillMaxWidth(.85f)
-                                .fillMaxHeight(.9f)
-                                .shadow(12.dp, MaterialTheme.shapes.large)
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.shapes.large)
+                        val background = Color(card.card.bgColor).copy(alpha = 1f)
+                        val foreground = contrastingColor(background, Color(card.card.textColor))
+                        val edge = aacBorderColors(background, Color(card.card.borderColor))
+                        val shape = MaterialTheme.shapes.large
+                        BoxWithConstraints(
+                            Modifier.align(Alignment.Center).widthIn(max = 420.dp).fillMaxWidth(.94f)
+                                .fillMaxHeight(.96f)
+                                .shadow(12.dp, shape)
+                                .background(background, shape)
+                                .border(4.dp, edge.color, shape)
                                 .clearAndSetSemantics { },
                         ) {
-                            Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            val labelMaxHeight = maxHeight * (if (state.showSyllables) .42f else .31f)
+                            edge.contrastEdge?.let {
+                                Box(Modifier.matchParentSize().padding(4.dp).border(1.dp, it, shape))
+                            }
+                            Column(Modifier.fillMaxSize().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                                     val image = Modifier.size(minOf(maxWidth, maxHeight))
                                     if (state.enlargedThumbnail != null) VsdMessageThumbnail(state.enlargedThumbnail, image)
-                                    else AacImage(card.images, image)
+                                    else AacImage(card.images, image, tint = foreground, symbolPadding = 1.dp)
                                 }
                                 PassiveFeedbackText(card.card.label, state.wordForms.syllables.takeIf { state.showSyllables },
-                                    Modifier.weight(1f).fillMaxWidth())
+                                    Modifier.heightIn(max = labelMaxHeight).fillMaxWidth(), foreground)
                             }
                         }
                     }
@@ -199,7 +210,7 @@ fun UsageScreen(
 }
 
 @Composable
-private fun PassiveFeedbackText(label: String, syllables: String?, modifier: Modifier) {
+private fun PassiveFeedbackText(label: String, syllables: String?, modifier: Modifier, color: Color) {
     var overflow by remember(label, syllables) { mutableIntStateOf(0) }
     val offset = remember(label, syllables) { Animatable(0f) }
     LaunchedEffect(overflow, label, syllables) {
@@ -212,9 +223,9 @@ private fun PassiveFeedbackText(label: String, syllables: String?, modifier: Mod
     // Measure the full text without a touch-scrolling layer: new grid selections still pass through.
     Layout(modifier = modifier.clipToBounds(), content = {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(label, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+            Text(label, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, color = color)
             if (!syllables.isNullOrBlank()) Text(syllables,
-                style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+                style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, color = color)
         }
     }) { measurables, constraints ->
         val text = measurables.single().measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))

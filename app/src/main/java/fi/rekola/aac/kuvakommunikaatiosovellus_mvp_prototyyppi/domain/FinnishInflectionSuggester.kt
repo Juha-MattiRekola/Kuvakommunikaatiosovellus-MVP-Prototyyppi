@@ -5,7 +5,7 @@ import java.util.Locale
 
 /** A small, editable vocabulary aid, not a general Finnish morphology analyser. */
 object FinnishInflectionSuggester {
-    private val dictionary = mapOf(
+    private val pronouns = mapOf(
         "minä" to "minun minua minulle minulla minusta",
         "sinä" to "sinun sinua sinulle sinulla sinusta",
         "hän" to "hänen häntä hänelle hänellä hänestä",
@@ -15,6 +15,10 @@ object FinnishInflectionSuggester {
         "tämä" to "tämän tätä tälle tällä tästä tähän",
         "tuo" to "tuon tuota tuolle tuolla tuosta tuohon",
         "se" to "sen sitä sille sillä siitä siihen",
+    )
+
+    // Six present forms, first-person imperfect, and present passive.
+    private val verbs = mapOf(
         "olla" to "olen olet on olemme olette ovat olin ollaan",
         "haluta" to "haluan haluat haluaa haluamme haluatte haluavat halusin halutaan",
         "mennä" to "menen menet menee menemme menette menevät menin mennään",
@@ -22,7 +26,7 @@ object FinnishInflectionSuggester {
         "syödä" to "syön syöt syö syömme syötte syövät söin syödään",
         "juoda" to "juon juot juo juomme juotte juovat join juodaan",
         "nukkua" to "nukun nukut nukkuu nukumme nukutte nukkuvat nukuin nukutaan",
-        "leikkiä" to "leikin leikit leikkii leikimme leikitte leikkivät leikitään",
+        "leikkiä" to "leikin leikit leikkii leikimme leikitte leikkivät leikin leikitään",
         "pelata" to "pelaan pelaat pelaa pelaamme pelaatte pelaavat pelasin pelataan",
         "katsoa" to "katson katsot katsoo katsomme katsotte katsovat katsoin katsotaan",
         "kuunnella" to "kuuntelen kuuntelet kuuntelee kuuntelemme kuuntelette kuuntelevat kuuntelin kuunnellaan",
@@ -33,93 +37,15 @@ object FinnishInflectionSuggester {
         "auttaa" to "autan autat auttaa autamme autatte auttavat autoin autetaan",
         "pitää" to "pidän pidät pitää pidämme pidätte pitävät pidin pidetään",
         "tykätä" to "tykkään tykkäät tykkää tykkäämme tykkäätte tykkäävät tykkäsin tykätään",
-        "sattua" to "sattuu sattui sattuvat sattuivat",
+        "sattua" to "satun satut sattuu satumme satutte sattuvat satuin satutaan",
         "tarvita" to "tarvitsen tarvitset tarvitsee tarvitsemme tarvitsette tarvitsevat tarvitsin tarvitaan",
-        "voida" to "voin voit voi voimme voitte voivat voidaan",
+        "voida" to "voin voit voi voimme voitte voivat voin voidaan",
         "saada" to "saan saat saa saamme saatte saavat sain saadaan",
         "tehdä" to "teen teet tekee teemme teette tekevät tein tehdään",
         "nähdä" to "näen näet näkee näemme näette näkevät näin nähdään",
         "sanoa" to "sanon sanot sanoo sanomme sanotte sanovat sanoin sanotaan",
         "tietää" to "tiedän tiedät tietää tiedämme tiedätte tietävät tiesin tiedetään",
         "ajatella" to "ajattelen ajattelet ajattelee ajattelemme ajattelette ajattelevat ajattelin ajatellaan",
-        "vesi" to "veden vettä vedelle vedessä veteen",
-        "leipä" to "leivän leipää leivälle",
-        "maito" to "maidon maitoa maidolle",
-        "ruoka" to "ruoan ruokaa ruoalle",
-        "koti" to "kodin kotia kotiin kotona kotoa",
-        "koulu" to "koulun koulua koululle koulussa kouluun",
-        "vessa" to "vessan vessaa vessalle vessassa vessaan",
-        "kirja" to "kirjan kirjaa kirjalle kirjaan",
-        "kaveri" to "kaverin kaveria kaverille",
-        "ystävä" to "ystävän ystävää ystävälle",
-        "äiti" to "äidin äitiä äidille",
-        "isä" to "isän isää isälle",
-        "sisko" to "siskon siskoa siskolle",
-        "veli" to "veljen veljeä veljelle",
-        "lapsi" to "lapsen lasta lapselle",
-        "perhe" to "perheen perhettä perheelle",
-        "ihminen" to "ihmisen ihmistä ihmiselle",
-        "käsi" to "käden kättä kädelle",
-        "jalka" to "jalan jalkaa jalalle",
-        "pää" to "pään päätä päälle",
-        "silmä" to "silmän silmää silmälle",
-        "korva" to "korvan korvaa korvalle",
-        "suu" to "suun suuta suulle suuhun",
-        "nenä" to "nenän nenää nenälle nenään",
-        "pallo" to "pallon palloa pallolle palloon",
-        "lelu" to "lelun lelua lelulle leluun",
-        "peli" to "pelin peliä pelille peliin",
-        "auto" to "auton autoa autolle autoon",
-        "bussi" to "bussin bussia bussille bussiin",
-        "kukka" to "kukan kukkaa kukalle",
-        "koira" to "koiran koiraa koiralle",
-        "kissa" to "kissan kissaa kissalle",
-        "eläin" to "eläimen eläintä eläimelle",
-        "puhelin" to "puhelimen puhelinta puhelimelle",
-        "tuoli" to "tuolin tuolia tuolille",
-        "sänky" to "sängyn sänkyä sängylle sänkyyn",
-        "pöytä" to "pöydän pöytää pöydälle",
-        "talo" to "talon taloa talolle taloon",
-        "vaate" to "vaatteen vaatetta vaatteelle vaatteet",
-        "kenkä" to "kengän kenkää kengälle kengät",
-        "apu" to "avun apua avulle",
-        "tauko" to "tauon taukoa tauolle",
-        "kipu" to "kivun kipua kivulle",
-        "nälkä" to "nälän nälkää",
-        "jano" to "janon janoa",
-        "uni" to "unen unta uneen",
-        "aika" to "ajan aikaa ajalle",
-        "päivä" to "päivän päivää päivälle",
-        "aamu" to "aamun aamua aamulla",
-        "ilta" to "illan iltaa illalla",
-        "yö" to "yön yötä yöllä yöhön",
-        "sade" to "sateen sadetta sateessa",
-        "lumi" to "lumen lunta lumessa",
-        "aurinko" to "auringon aurinkoa auringossa",
-        "jäätelö" to "jäätelön jäätelöä jäätelölle",
-        "kakku" to "kakun kakkua kakulle",
-        "muna" to "munan munaa munalle",
-        "mehu" to "mehun mehua mehulle",
-        "iloinen" to "iloisen iloista iloiselle",
-        "surullinen" to "surullisen surullista surulliselle",
-        "vihainen" to "vihaisen vihaista vihaiselle",
-        "väsynyt" to "väsyneen väsynyttä väsyneelle",
-        "sukka" to "sukan sukkaa sukalle sukat",
-        "paita" to "paidan paitaa paidalle paidat",
-        "opettaja" to "opettajan opettajaa opettajalle",
-        "hyvä" to "hyvän hyvää hyvälle parempi paras",
-        "huono" to "huonon huonoa huonolle huonompi huonoin",
-        "iso" to "ison isoa isolle isompi isoin",
-        "pieni" to "pienen pientä pienelle pienempi pienin",
-        "uusi" to "uuden uutta uudelle uudempi uusin",
-        "vanha" to "vanhan vanhaa vanhalle vanhempi vanhin",
-        "kuuma" to "kuuman kuumaa kuumalle kuumempi kuumin",
-        "kylmä" to "kylmän kylmää kylmälle kylmempi kylmin",
-        "märkä" to "märän märkää märälle",
-        "kuiva" to "kuivan kuivaa kuivalle",
-        "nopea" to "nopean nopeaa nopealle nopeampi nopein",
-        "hidas" to "hitaan hidasta hitaalle hitaampi hitain",
-        "onnellinen" to "onnellisen onnellista onnelliselle",
         "puhua" to "puhun puhut puhuu puhumme puhutte puhuvat puhuin puhutaan",
         "kävellä" to "kävelen kävelet kävelee kävelemme kävelette kävelevät kävelin kävellään",
         "juosta" to "juoksen juokset juoksee juoksemme juoksette juoksevat juoksin juostaan",
@@ -136,39 +62,193 @@ object FinnishInflectionSuggester {
         "palata" to "palaan palaat palaa palaamme palaatte palaavat palasin palataan",
         "purra" to "puren puret puree puremme purette purevat purin purraan",
         "panna" to "panen panet panee panemme panette panevat panin pannaan",
-        "meri" to "meren merta merelle mereen",
-        "vene" to "veneen venettä veneelle veneeseen",
-        "osoite" to "osoitteen osoitetta osoitteelle osoitteeseen",
-        "pankki" to "pankin pankkia pankille pankkiin",
+        "oppia" to "opin opit oppii opimme opitte oppivat opin opitaan",
+        "kaatua" to "kaadun kaadut kaatuu kaadumme kaadutte kaatuvat kaaduin kaadutaan",
+        "pysyä" to "pysyn pysyt pysyy pysymme pysytte pysyvät pysyin pysytään",
+    )
+
+    private val pastParticiples = mapOf(
+        "olla" to "ollut", "haluta" to "halunnut", "mennä" to "mennyt", "tulla" to "tullut",
+        "syödä" to "syönyt", "juoda" to "juonut", "nukkua" to "nukkunut", "leikkiä" to "leikkinyt",
+        "pelata" to "pelannut", "katsoa" to "katsonut", "kuunnella" to "kuunnellut", "lukea" to "lukenut",
+        "piirtää" to "piirtänyt", "ottaa" to "ottanut", "antaa" to "antanut", "auttaa" to "auttanut",
+        "pitää" to "pitänyt", "tykätä" to "tykännyt", "sattua" to "sattunut", "tarvita" to "tarvinnut",
+        "voida" to "voinut", "saada" to "saanut", "tehdä" to "tehnyt", "nähdä" to "nähnyt",
+        "sanoa" to "sanonut", "tietää" to "tiennyt", "ajatella" to "ajatellut", "puhua" to "puhunut",
+        "kävellä" to "kävellyt", "juosta" to "juossut", "istua" to "istunut", "seisoa" to "seissyt",
+        "odottaa" to "odottanut", "etsiä" to "etsinyt", "löytää" to "löytänyt", "avata" to "avannut",
+        "sulkea" to "sulkenut", "pestä" to "pessyt", "pukea" to "pukenut", "riisua" to "riisunut",
+        "palata" to "palannut", "purra" to "purrut", "panna" to "pannut", "oppia" to "oppinut",
+        "kaatua" to "kaatunut", "pysyä" to "pysynyt",
+    )
+    private val perfectAuxiliaries = listOf("olen", "olet", "on", "olemme", "olette", "ovat")
+    private val pluperfectAuxiliaries = listOf("olin", "olit", "oli", "olimme", "olitte", "olivat")
+
+    // Genitive, partitive and illative provide the stems that cannot be inferred safely.
+    private val nominals = mapOf(
+        "vesi" to "veden vettä veteen",
+        "leipä" to "leivän leipää leipään",
+        "maito" to "maidon maitoa maitoon",
+        "ruoka" to "ruoan ruokaa ruokaan",
+        "koti" to "kodin kotia kotiin kotona kotoa",
+        "koulu" to "koulun koulua kouluun",
+        "vessa" to "vessan vessaa vessaan",
+        "kirja" to "kirjan kirjaa kirjaan",
+        "kaveri" to "kaverin kaveria kaveriin",
+        "ystävä" to "ystävän ystävää ystävään",
+        "äiti" to "äidin äitiä äitiin",
+        "isä" to "isän isää isään",
+        "sisko" to "siskon siskoa siskoon",
+        "veli" to "veljen veljeä veljeen",
+        "lapsi" to "lapsen lasta lapseen",
+        "perhe" to "perheen perhettä perheeseen",
+        "ihminen" to "ihmisen ihmistä ihmiseen",
+        "käsi" to "käden kättä käteen",
+        "jalka" to "jalan jalkaa jalkaan",
+        "pää" to "pään päätä päähän",
+        "silmä" to "silmän silmää silmään",
+        "korva" to "korvan korvaa korvaan",
+        "suu" to "suun suuta suuhun",
+        "nenä" to "nenän nenää nenään",
+        "pallo" to "pallon palloa palloon",
+        "lelu" to "lelun lelua leluun",
+        "peli" to "pelin peliä peliin",
+        "auto" to "auton autoa autoon",
+        "bussi" to "bussin bussia bussiin",
+        "kukka" to "kukan kukkaa kukkaan",
+        "koira" to "koiran koiraa koiraan",
+        "kissa" to "kissan kissaa kissaan",
+        "eläin" to "eläimen eläintä eläimeen",
+        "puhelin" to "puhelimen puhelinta puhelimeen",
+        "tuoli" to "tuolin tuolia tuoliin",
+        "sänky" to "sängyn sänkyä sänkyyn",
+        "pöytä" to "pöydän pöytää pöytään",
+        "talo" to "talon taloa taloon",
+        "vaate" to "vaatteen vaatetta vaatteeseen vaatteet",
+        "kenkä" to "kengän kenkää kenkään kengät",
+        "apu" to "avun apua apuun",
+        "tauko" to "tauon taukoa taukoon",
+        "kipu" to "kivun kipua kipuun",
+        "nälkä" to "nälän nälkää nälkään",
+        "jano" to "janon janoa janoon",
+        "uni" to "unen unta uneen",
+        "aika" to "ajan aikaa aikaan",
+        "päivä" to "päivän päivää päivään",
+        "aamu" to "aamun aamua aamuun",
+        "ilta" to "illan iltaa iltaan",
+        "yö" to "yön yötä yöhön",
+        "sade" to "sateen sadetta sateeseen",
+        "lumi" to "lumen lunta lumeen",
+        "aurinko" to "auringon aurinkoa aurinkoon",
+        "jäätelö" to "jäätelön jäätelöä jäätelöön",
+        "kakku" to "kakun kakkua kakkuun",
+        "muna" to "munan munaa munaan",
+        "mehu" to "mehun mehua mehuun",
+        "iloinen" to "iloisen iloista iloiseen",
+        "surullinen" to "surullisen surullista surulliseen",
+        "vihainen" to "vihaisen vihaista vihaiseen",
+        "väsynyt" to "väsyneen väsynyttä väsyneeseen",
+        "sukka" to "sukan sukkaa sukkaan sukat",
+        "paita" to "paidan paitaa paitaan paidat",
+        "opettaja" to "opettajan opettajaa opettajaan",
+        "hyvä" to "hyvän hyvää hyvään parempi paras",
+        "huono" to "huonon huonoa huonoon huonompi huonoin",
+        "iso" to "ison isoa isoon isompi isoin",
+        "pieni" to "pienen pientä pieneen pienempi pienin",
+        "uusi" to "uuden uutta uuteen uudempi uusin",
+        "vanha" to "vanhan vanhaa vanhaan vanhempi vanhin",
+        "kuuma" to "kuuman kuumaa kuumaan kuumempi kuumin",
+        "kylmä" to "kylmän kylmää kylmään kylmempi kylmin",
+        "märkä" to "märän märkää märkään",
+        "kuiva" to "kuivan kuivaa kuivaan",
+        "nopea" to "nopean nopeata nopeaan nopeampi nopein",
+        "hidas" to "hitaan hidasta hitaaseen hitaampi hitain",
+        "onnellinen" to "onnellisen onnellista onnelliseen",
+        "meri" to "meren merta mereen",
+        "vene" to "veneen venettä veneeseen",
+        "osoite" to "osoitteen osoitetta osoitteeseen",
+        "pankki" to "pankin pankkia pankkiin",
+        "nalle" to "nallen nallea nalleen",
+        "raha" to "rahan rahaa rahaan",
+        "voima" to "voiman voimaa voimaan",
+    )
+
+    // Verbs whose third-person imperfect uses a different stem from the first person.
+    private val strongPast = mapOf(
+        "nukkua" to "nukkui", "leikkiä" to "leikki", "lukea" to "luki",
+        "ottaa" to "otti", "antaa" to "antoi", "auttaa" to "auttoi",
+        "pitää" to "piti", "tehdä" to "teki", "nähdä" to "näki",
+        "odottaa" to "odotti", "sulkea" to "sulki", "pukea" to "puki",
+        "oppia" to "oppi", "kaatua" to "kaatui", "sattua" to "sattui",
     )
     private const val vowels = "aeiouyäö"
+    private val singleWord = Regex("[a-zåäö]+")
+    private val vowelClusterNominals = setOf("io", "iö", "ea", "eä", "ia", "iä", "ua", "yä")
+    private val consonantNominalEndings = setOf("nen", "us", "ys", "os", "ös", "in")
 
-    fun suggest(word: String): List<String> {
-        val base = Normalizer.normalize(word.trim(), Normalizer.Form.NFC).lowercase(Locale.ROOT)
-        if (!base.matches(Regex("[a-zåäö]+"))) return emptyList()
-        if (base.length < 2 || base.none { it in vowels }) return emptyList()
-        val forms = dictionary[base]?.split(' ') ?: regularForms(base)
-        return forms.map(String::trim).filter(String::isNotEmpty).distinct()
+    private fun normalizedBase(word: String): String? =
+        Normalizer.normalize(word.trim(), Normalizer.Form.NFC).lowercase(Locale.ROOT)
+            .takeIf { it.length >= 2 && singleWord.matches(it) && it.any { char -> char in vowels } }
+
+    fun canSuggest(word: String): Boolean {
+        val base = normalizedBase(word) ?: return false
+        return base in pronouns || base in verbs || base in nominals || base.last() in vowels ||
+            consonantNominalEndings.any(base::endsWith)
     }
 
-    private fun regularForms(base: String): List<String> {
-        val a = if (base.any { it in "aou" }) "a" else "ä"
+    fun suggest(word: String): List<String> {
+        val base = normalizedBase(word) ?: return emptyList()
+        val a = harmony(base)
+        val forms = verbs[base]?.split(' ')?.let { dictionaryVerbForms(base, it) }
+            ?: pronouns[base]?.split(' ')
+            ?: nominals[base]?.split(' ')?.let { nominal ->
+                val (genitive, partitive, illative) = nominal
+                nounForms(genitive.dropLast(1), partitive, illative, a) + nominal.drop(3)
+            }
+            ?: regularForms(base, a)
+        return forms.distinct()
+    }
+
+    private fun harmony(stem: String) = if (stem.any { it in "aou" }) "a" else "ä"
+
+    private fun dictionaryVerbForms(base: String, forms: List<String>): List<String> {
+        val past = forms[6].dropLast(1)
+        val strong = strongPast[base] ?: past
+        return forms.take(6) + listOf(
+            "${past}n", "${past}t", strong, "${past}mme", "${past}tte", "$strong${if (harmony(base) == "a") "vat" else "vät"}",
+            forms[7],
+        ) + compoundTenses(pastParticiples.getValue(base))
+    }
+
+    private fun compoundTenses(participle: String): List<String> {
+        val plural = participle.dropLast(2) + "eet"
+        fun withAuxiliaries(auxiliaries: List<String>) = auxiliaries.mapIndexed { person, auxiliary ->
+            "$auxiliary ${if (person < 3) participle else plural}"
+        }
+        return withAuxiliaries(perfectAuxiliaries) + withAuxiliaries(pluperfectAuxiliaries)
+    }
+
+    private fun nounForms(stem: String, partitive: String, illative: String, a: String): List<String> =
+        listOf("${stem}n", partitive, "${stem}ss$a", "${stem}st$a", illative, "${stem}ll$a", "${stem}lt$a", "${stem}lle")
+
+    private fun regularForms(base: String, a: String): List<String> {
         val root = base.dropLast(1)
         return when {
             base.endsWith("nen") -> base.dropLast(3).let {
-                listOf("${it}sen", "${it}st$a", "${it}selle")
+                nounForms("${it}se", "${it}st$a", "${it}seen", a)
             }
             listOf("uus", "yys", "aus", "äys", "ous", "öys").any(base::endsWith) ->
-                listOf("${root}den", "${root}tt$a", "${root}delle")
-            listOf("us", "ys", "os", "ös").any(base::endsWith) -> base.dropLast(2).let {
-                val u = if (base.endsWith("ys") || base.endsWith("ös")) "y" else "u"
-                val stem = if (base.endsWith("os") || base.endsWith("ös")) "${it}${base[base.lastIndex - 1]}kse"
-                    else "${it}${u}kse"
-                listOf("${stem}n", "${base}t$a", "${stem}lle")
+                nounForms("${root}de", "${root}tt$a", "${root}teen", a)
+            listOf("us", "ys", "os", "ös").any(base::endsWith) -> {
+                val stem = "${root}kse"
+                nounForms(stem, "${base}t$a", "${stem}en", a)
             }
             base.endsWith("in") -> base.dropLast(2).let {
-                listOf("${it}imen", "${base}t$a", "${it}imelle")
+                nounForms("${it}ime", "${base}t$a", "${it}imeen", a)
             }
+            base.takeLast(2) in vowelClusterNominals &&
+                FinnishSyllabifier.syllabify(base).single().size >= 3 ->
+                nounForms(weaken(base), "${base}t$a", "$base${base.last()}n", a)
             base.length > 3 && listOf("lla", "llä", "nna", "nnä", "rra", "rrä", "sta", "stä").any(base::endsWith) ->
                 (base.dropLast(2) + "e").let { verbForms(it, it) }
             base.length > 3 && (base.endsWith("ta") || base.endsWith("tä")) ->
@@ -176,13 +256,12 @@ object FinnishInflectionSuggester {
             base.length > 3 && base.takeLast(2) in
                 setOf("aa", "ää", "oa", "öä", "ua", "yä", "ea", "eä", "ia", "iä") ->
                 verbForms(weaken(root), root)
-            base.last() == 'i' -> listOf("${weaken(base)}n", "$base$a", "${weaken(base)}lle", "${base}in")
             base.last() == 'e' -> listOf("${base}en", "${base}tt$a", "${base}elle", "${base}eseen")
             base.last() in vowels -> {
-                val weak = weaken(base)
-                val longVowel = base.length > 1 && base.last() == base[base.lastIndex - 1]
-                listOf("${weak}n", "$base${if (longVowel) "t$a" else a}",
-                    "${weak}lle", if (longVowel) "${base}h${base.last()}n" else "$base${base.last()}n")
+                val longVowel = base.last() == base[base.lastIndex - 1] ||
+                    base.length <= 3 && base.takeLast(2) in setOf("ie", "uo", "yö")
+                nounForms(weaken(base), base + (if (longVowel) "t$a" else a),
+                    if (longVowel) "${base}h${base.last()}n" else "$base${base.last()}n", a)
             }
             else -> emptyList()
         }

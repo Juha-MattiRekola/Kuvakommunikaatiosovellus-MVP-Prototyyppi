@@ -39,6 +39,7 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.audio.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.media.MediaStorageManager
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.AacActivation
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.FolderTile
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.FolderWithImages
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.edit.*
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -179,7 +180,12 @@ fun VsdEditorScreen(
                 EditButton("Valitse kansikuvake kansiolistaan", Icons.Default.Folder, !blocked, Modifier.fillMaxWidth()) {
                     cover = true; symbols = true
                 }
-                ColorPalette("Taustaväri kansiolistassa", folder.bgColor, !blocked, vm::setBackground)
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    FolderTile(FolderWithImages(folder, draft.images), AacActivation({ false }, {}, {}, {}),
+                        0, Modifier.width(176.dp).height(160.dp))
+                }
+                ColorPalette("Taustaväri kansiolistassa", folder.bgColor, !blocked, choose = vm::setBackground)
+                ColorPalette("Reunaväri kansiolistassa", folder.textColor, !blocked, border = true, choose = vm::setBorder)
                 if (folder.vsdBgPath != null) {
                     VsdScene(folder.vsdBgPath, active, Modifier.fillMaxWidth().height(sceneHeight),
                         editing = true, highlightedId = selectedId, drawTool = tool.takeUnless { blocked },
@@ -326,10 +332,12 @@ fun VsdEditorScreen(
                     label = { Text("Tekstivastine") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = panelInput.keyboardActions)
                 key(selected.id) {
-                    WordFormFields(selected.wordForms, selected.label, !blocked, panelInput,
-                        { vm.setSyllables(it, selected.id) }, { vm.setInflections(it, selected.id) },
-                        { vm.suggestSyllables(selected.id) }, { vm.suggestInflections(selected.id) },
-                        { vm.clearWordForms(selected.id) })
+                    key(selected.id) {
+                        WordFormFields(selected.wordForms, selected.label, !blocked, panelInput,
+                            { vm.setSyllables(it, selected.id) }, { vm.setInflections(it, selected.id) },
+                            { vm.suggestSyllables(selected.id) }, { vm.suggestInflections(selected.id) },
+                            { vm.clearWordForms(selected.id) })
+                    }
                 }
                 Text(if (selected.audioPath == null) "Äänivastine: suomenkielinen puhesynteesi" else "Äänivastine: oma äänite")
                 (recording.errorMessage ?: playback.errorMessage)?.let { Text(it, color = MaterialTheme.colorScheme.error) }

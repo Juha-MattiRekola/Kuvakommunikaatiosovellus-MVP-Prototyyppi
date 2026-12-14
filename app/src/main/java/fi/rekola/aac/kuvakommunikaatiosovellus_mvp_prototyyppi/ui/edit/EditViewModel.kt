@@ -15,7 +15,6 @@ import java.util.logging.Level
 import java.util.logging.Logger
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.FinnishInflectionSuggester
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.FinnishSyllabifier
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordForms
@@ -40,17 +39,6 @@ class EditViewModel(
     private var nextHotspotId = -1L
 
     init {
-        viewModelScope.launch {
-            state.map { current -> current.drafts.map { draft ->
-                Triple(draft.card?.takeIf { it.id == 0L && !draft.hasUserManuallyEditedInflections }?.label,
-                    draft.hotspots.filter { it.id < 0 && !it.isDeleted &&
-                        it.id !in draft.manuallyEditedHotspotInflections }.map { it.id to it.label },
-                    draft.hasUserManuallyEditedInflections)
-            } }.distinctUntilChanged().collectLatest {
-                delay(350)
-                state.update { current -> current.copy(drafts = current.drafts.map(::withAutomaticInflections)) }
-            }
-        }
         viewModelScope.launch {
             repository.observeImageReferences().catch { report("Kuvien käyttökohteiden lukeminen epäonnistui.", it) }
                 .collect { references -> state.update { it.copy(imageReferences = references) } }
@@ -99,7 +87,7 @@ class EditViewModel(
         state.update {
             it.copy(drafts = emptyList(), draftIndex = 0, pendingImages = emptyList(),
                 undoCount = 0, selectedFolders = emptySet(), selectedCards = emptySet(),
-                selectionMode = false, arranging = false, libraryImages = emptyList(), errorMessage = null)
+                selectionMode = false, arranging = false, deleting = false, libraryImages = emptyList(), errorMessage = null)
         }
         navigate(StarterVocabulary.ROOT_ID, emptyList())
     }
@@ -124,23 +112,29 @@ class EditViewModel(
     fun goHome() = navigate(StarterVocabulary.ROOT_ID, emptyList())
     private fun navigate(id: Long, history: List<Long>) {
         state.update { it.copy(currentFolderId = id, history = history, selectedCards = emptySet(),
-            selectedFolders = emptySet(), selectionMode = false, loading = it.currentFolderId != id) }
+            selectedFolders = emptySet(), selectionMode = false, deleting = false, loading = it.currentFolderId != id) }
         folderId.value = id
     }
 
     fun selectCard(id: Long) = state.update {
-        if (it.busy) it else it.copy(selectionMode = true, selectedCards = toggle(it.selectedCards, id))
+        if (it.busy || it.arranging) it else it.copy(selectionMode = !it.deleting, selectedCards = toggle(it.selectedCards, id))
     }
     fun selectFolder(id: Long) = state.update {
-        if (it.busy) it else it.copy(selectionMode = true, selectedFolders = toggle(it.selectedFolders, id))
+        if (it.busy || it.arranging) it else it.copy(selectionMode = !it.deleting, selectedFolders = toggle(it.selectedFolders, id))
     }
     private fun toggle(ids: Set<Long>, id: Long) = if (id in ids) ids - id else ids + id
     fun clearSelection() = state.update {
-        it.copy(selectionMode = false, selectedCards = emptySet(), selectedFolders = emptySet())
+        it.copy(selectionMode = false, deleting = false, selectedCards = emptySet(), selectedFolders = emptySet())
     }
 
-    fun toggleArranging() {
-        if (!state.value.busy) state.update { it.copy(arranging = !it.arranging) }
+    fun toggleArranging() = state.update {
+        if (it.busy) it else it.copy(arranging = !it.arranging, deleting = false,
+            selectionMode = false, selectedCards = emptySet(), selectedFolders = emptySet())
+    }
+
+    fun toggleDeleting() = state.update {
+        if (it.busy) it else it.copy(deleting = !it.deleting, arranging = false,
+            selectionMode = false, selectedCards = emptySet(), selectedFolders = emptySet())
     }
 
     fun moveContent(id: Long, folder: Boolean, delta: Int) = operation("Järjestyksen tallentaminen epäonnistui.") {
@@ -161,13 +155,6 @@ class EditViewModel(
                 repository.reorderContent(parentId, id, targetId, folder)
             }
         }
-    }
-
-    fun dropOnTrash(id: Long, folder: Boolean) = operation("Poistaminen epäonnistui.") {
-        undo.addLast(repository.softDeleteSelection(
-            if (folder) setOf(id) else emptySet(), if (folder) emptySet() else setOf(id)))
-        state.update { it.copy(undoCount = undo.size) }
-        clearSelection()
     }
 
     fun loadLibrary() = operation("Kuvakirjaston lukeminen epäonnistui.") {
@@ -256,12 +243,10 @@ class EditViewModel(
     }
 
     fun setSyllables(value: String, hotspotId: Long? = null) =
-        changeWordForms(hotspotId, manualInflections = false) { it.copy(syllables = value) }
+        changeWordForms(hotspotId) { it.copy(syllables = value) }
 
     fun setInflections(value: String, hotspotId: Long? = null) =
-        changeWordForms(hotspotId, manualInflections = true) {
-            it.copy(inflections = value.split(',').map(String::trim).filter(String::isNotEmpty))
-        }
+        changeWordForms(hotspotId) { it.copy(inflections = WordFormsParser.parseInflectionInput(value)) }
 
     fun suggestSyllables(hotspotId: Long? = null) {
         val draft = state.value.draft ?: return
@@ -271,47 +256,33 @@ class EditViewModel(
 
     fun suggestInflections(hotspotId: Long? = null) {
         val draft = state.value.draft ?: return
-        val label = if (hotspotId == null) draft.label else (draft.hotspots.firstOrNull { it.id == hotspotId } ?: return).label
-        changeWordForms(hotspotId, manualInflections = true) {
-            it.copy(inflections = FinnishInflectionSuggester.suggest(label))
-        }
+        val label = if (hotspotId == null) draft.card?.label else
+            draft.hotspots.firstOrNull { it.id == hotspotId && !it.isDeleted }?.label
+        val suggestions = FinnishInflectionSuggester.suggest(label ?: return)
+        if (suggestions.isEmpty()) return
+        changeWordForms(hotspotId) { it.withInflectionSuggestions(suggestions) }
     }
 
     fun clearWordForms(hotspotId: Long? = null) = updateDraft { draft ->
-        if (hotspotId == null) draft.copy(card = draft.card?.copy(wordForms = null),
-            hasUserManuallyEditedInflections = true)
-        else draft.copy(hotspots = draft.hotspots.map { if (it.id == hotspotId) it.copy(wordForms = null) else it },
-            manuallyEditedHotspotInflections = draft.manuallyEditedHotspotInflections + hotspotId)
+        if (hotspotId == null) draft.copy(card = draft.card?.copy(wordForms = null))
+        else draft.copy(hotspots = draft.hotspots.map { if (it.id == hotspotId) it.copy(wordForms = null) else it })
     }
 
-    private fun changeWordForms(hotspotId: Long?, manualInflections: Boolean, change: (WordForms) -> WordForms) =
+    private fun changeWordForms(hotspotId: Long?, change: (WordForms) -> WordForms) =
         updateDraft { draft ->
+            fun updated(raw: String?): String? {
+                val old = WordFormsParser.parse(raw)
+                val new = change(old)
+                return if (new == old) raw else WordFormsParser.format(new)
+            }
             if (hotspotId == null) draft.copy(
-                card = draft.card?.copy(wordForms = WordFormsParser.format(change(WordFormsParser.parse(draft.card.wordForms)))),
-                hasUserManuallyEditedInflections = draft.hasUserManuallyEditedInflections || manualInflections,
+                card = draft.card?.copy(wordForms = updated(draft.card.wordForms)),
             ) else draft.copy(
                 hotspots = draft.hotspots.map { row -> if (row.id != hotspotId) row else
-                    row.copy(wordForms = WordFormsParser.format(change(WordFormsParser.parse(row.wordForms)))) },
-                manuallyEditedHotspotInflections = if (manualInflections)
-                    draft.manuallyEditedHotspotInflections + hotspotId else draft.manuallyEditedHotspotInflections,
+                    row.copy(wordForms = updated(row.wordForms)) },
             )
         }
 
-    private fun withAutomaticInflections(draft: ContentDraft): ContentDraft {
-        fun forms(label: String, raw: String?): String? = try {
-            WordFormsParser.format(WordFormsParser.parse(raw).copy(inflections = FinnishInflectionSuggester.suggest(label)))
-        } catch (_: IllegalArgumentException) {
-            raw
-        }
-        return draft.copy(
-            card = draft.card?.let { card -> if (card.id == 0L && !draft.hasUserManuallyEditedInflections)
-                card.copy(wordForms = forms(card.label, card.wordForms)) else card },
-            hotspots = draft.hotspots.map { row ->
-                if (row.id < 0 && !row.isDeleted && row.id !in draft.manuallyEditedHotspotInflections)
-                    row.copy(wordForms = forms(row.label, row.wordForms)) else row
-            },
-        )
-    }
     fun recordHotspot(id: Long, path: String) {
         trackMedia(listOf(path))
         updateHotspot(id) { it.copy(audioPath = path) }
@@ -381,7 +352,13 @@ class EditViewModel(
     fun setBackground(color: Int) = updateDraft {
         val text = contrastingColor(Color(color), Color(it.textColor)).toArgb()
         it.copy(card = it.card?.copy(bgColor = color, textColor = text),
-            folder = it.folder?.copy(bgColor = color, textColor = text))
+            folder = it.folder?.copy(bgColor = color))
+    }
+
+    fun setBorder(color: Int) = updateDraft {
+        // Kansiolle sama väriasetus on jo tallennettu text_color-kenttään.
+        // Luettavan tekstivärin valinta tehdään piirrettäessä.
+        it.copy(card = it.card?.copy(borderColor = color), folder = it.folder?.copy(textColor = color))
     }
 
     fun addImages(paths: List<String>, separateCards: Boolean = false, newlyCreated: Boolean = true) {
@@ -438,7 +415,7 @@ class EditViewModel(
     private fun saveDrafts(beforeSave: suspend () -> Unit, openHybrid: Boolean) = operation("Tallentaminen epäonnistui. Muutokset ovat edelleen auki.") {
         beforeSave()
         require(state.value.pendingImages.isEmpty()) { "Valitse ensin, miten kuvat liitetään." }
-        val drafts = state.value.drafts.map(::withAutomaticInflections)
+        val drafts = state.value.drafts
         require(drafts.all { it.label.isNotBlank() }) { "Kirjoita jokaiselle kortille ja kansiolle nimi." }
         drafts.forEach {
             WordFormsParser.parse(it.card?.wordForms)
@@ -480,6 +457,7 @@ class EditViewModel(
     }
     fun deleteSelected() = operation("Poistaminen epäonnistui.") {
         val selected = state.value
+        if (!selected.deleting) return@operation
         require(selected.selectedCards.isNotEmpty() || selected.selectedFolders.isNotEmpty()) { "Valitse poistettavat kuvat." }
         undo.addLast(repository.softDeleteSelection(selected.selectedFolders, selected.selectedCards))
         state.update { it.copy(undoCount = undo.size) }

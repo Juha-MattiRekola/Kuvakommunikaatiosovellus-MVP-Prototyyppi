@@ -230,11 +230,17 @@ class UsageViewModel(
     fun releaseHotspot(pointerId: Long, hotspot: VsdHotspotEntity, held: Boolean = false) =
         activate(pointerId, held) {
             val active = uiState.value.hotspots.firstOrNull { it.id == hotspot.id } ?: return@activate
-            val thumbnail = uiState.value.currentFolder?.folder?.vsdBgPath?.let {
+            val scene = uiState.value.currentFolder?.folder
+            val thumbnail = scene?.vsdBgPath?.let {
                 VsdThumbnail(it, VsdGeometry.decode(active.shapeType, active.coordsJson))
             }
             active.targetId?.let { openFolder(it) }
-            selectCard(CardWithImages(active.asFeedbackCard(), emptyList()),
+            val feedback = active.asFeedbackCard().let { card ->
+                if (scene == null) card else card.copy(
+                    bgColor = scene.bgColor, textColor = scene.textColor, borderColor = scene.textColor,
+                )
+            }
+            selectCard(CardWithImages(feedback, emptyList()),
                 addToMessage = active.targetId == null && active.label.isNotBlank(), thumbnail = thumbnail,
                 practiceKey = "hotspot_${active.id}")
         }

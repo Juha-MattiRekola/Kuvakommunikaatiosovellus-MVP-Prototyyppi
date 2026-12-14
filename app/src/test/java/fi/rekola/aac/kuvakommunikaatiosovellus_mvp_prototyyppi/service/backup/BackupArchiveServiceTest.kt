@@ -27,18 +27,19 @@ import org.junit.rules.TemporaryFolder
 
 class BackupArchiveServiceTest {
     @get:Rule val temporary = TemporaryFolder()
+    private val green = 0xFF2E7D32.toInt()
 
     private val contents = BackupContents(
         // Järjestys on tarkoituksella päinvastainen kuin vierasavaimet edellyttävät.
         listOf(
             KansioEntity(30, 20, "Kolmas taso", audioPath = "audio/folder.m4a",
-                audioStartMs = 10, audioEndMs = 500, bgColor = -1, textColor = -16777216,
+                audioStartMs = 10, audioEndMs = 500, bgColor = 0xFFFFEEAA.toInt(), textColor = green,
                 pageType = "VSD", vsdBgPath = "images/background.jpg", sortOrder = 2),
-            KansioEntity(20, 1, "Toinen taso", bgColor = -1, textColor = -16777216),
+            KansioEntity(20, 1, "Toinen taso", bgColor = 0xFFCCFFCC.toInt(), textColor = green),
             KansioEntity(1, title = "Aloitussivu", bgColor = -1, textColor = -16777216),
         ),
         listOf(KuvakorttiEntity(7, 30, "Vesi", "Haluan vettä", "audio/card.m4a", 20, 600,
-            .6f, .8f, 1.2f, -1, -2, -16777216, true, """{"syllables":"ve-si"}""", 4)),
+            .6f, .8f, 1.2f, 0xFFFFDDDD.toInt(), green, -16777216, true, """{"syllables":"ve-si"}""", 4)),
         listOf(KuvaresurssiEntity(8, cardId = 7, imagePath = "images/card.png",
             scale = 1.5f, offsetX = .2f, offsetY = -.3f, sortOrder = 3),
             KuvaresurssiEntity(9, folderId = 20, imagePath = "icon:home")),
@@ -46,7 +47,7 @@ class BackupArchiveServiceTest {
             "RECT", "[0,0,1,1]", false, 5, wordForms = """{"syllables":"ko-ti","inflections":["kotiin","kotona"]}""")),
     )
     private val expectedSettings = AppSettings(
-        portraitColumns = 4, landscapeColumns = 7, showMessageBar = false, showMessageBarArrows = true,
+        portraitColumns = 5, landscapeColumns = 7, showMessageBar = false, showMessageBarArrows = true,
         navBarPosition = NavBarPosition.RIGHT, showGridScrollArrows = true, minPressDurationMs = 1200,
         doubleTapBlockMs = 750, enlargeSpeed = EnlargeSpeed.SLOW, hapticFeedbackEnabled = false,
         globalAudioVolume = .4f, globalSpeechRate = .7f, globalSpeechPitch = 1.3f,
@@ -80,7 +81,7 @@ class BackupArchiveServiceTest {
         val settings = SettingsDataStore(PreferenceDataStoreFactory.create(scope = scope.backgroundScope) {
             File(temporary.newFolder(), "settings.preferences_pb")
         })
-        val storage = MediaStorageManager(temporary.newFolder())
+        val storage = MediaStorageManager(temporary.newFolder()) { it.readText().startsWith("sisältö:") }
         val work = temporary.newFolder()
         val database = MemoryDatabase(contents)
         val service = BackupArchiveService(database, settings, storage, work, StandardTestDispatcher(scope.testScheduler))
@@ -98,38 +99,93 @@ class BackupArchiveServiceTest {
     @Test fun fullExportClearAndRestoreIncludesAllTablesSettingsAndMedia() = runTest {
         val fixture = Fixture(this)
         fixture.populate()
+        val extra = "images/library/unused.jpg"
+        fixture.storage.resolve(extra).apply { parentFile!!.mkdirs(); writeText("sisältö:$extra") }
+        val sixCoreWords = contents.cards + (100L..104L).map { id ->
+            contents.cards.single().copy(id = id, label = "Ydinsana $id", sortOrder = id.toInt())
+        }
+        val complete = contents.copy(cards = sixCoreWords, images = contents.images +
+            KuvaresurssiEntity(11, cardId = 7, imagePath = extra, scale = 2f, offsetX = -.15f, offsetY = .4f, sortOrder = 8))
+        val unused = "images/library/unused2.png"
+        fixture.storage.resolve(unused).writeText("sisältö:$unused")
+        val originalLibrary = fixture.storage.listImages()
+        fixture.database.contents = complete
+        listOf("card_7", "folder_30", "hotspot_10", "hotspot_10").forEach { fixture.settings.consumeSyllablePractice(it) }
+        val counts = JSONObject(fixture.settings.practiceCountsSnapshot())
         val zip = fixture.export()
         val entries = unzip(zip)
-        assertEquals(contents.mediaPaths + setOf("backup_data.json", "settings.json"), entries.keys)
+        assertEquals(complete.mediaPaths + setOf(unused, "backup_data.json", "settings.json"), entries.keys)
         assertEquals(1, JSONObject(entries.getValue("backup_data.json").decodeToString()).getInt("schema_version"))
         assertEquals(contents.hotspots.single().wordForms,
             JSONObject(entries.getValue("backup_data.json").decodeToString())
                 .getJSONArray("vsd_hotspot").getJSONObject(0).getString("word_forms"))
         fixture.database.contents = BackupContents(emptyList(), emptyList(), emptyList(), emptyList())
-        fixture.settings.update { AppSettings() }
-        fixture.storage.deleteFiles(contents.mediaPaths)
+        fixture.settings.restoreSettings(AppSettings())
+        fixture.storage.deleteFiles(complete.mediaPaths + unused)
+        fixture.service.restoreArchive(ByteArrayInputStream(zip))
+        val foreign = "images/library/not-in-backup.png"
+        fixture.storage.resolve(foreign).writeText("sisältö:$foreign")
         fixture.service.restoreArchive(ByteArrayInputStream(zip))
         assertEquals(expectedSettings, fixture.settings.settings.first())
+        val restoredCounts = JSONObject(fixture.settings.practiceCountsSnapshot())
+        assertEquals(counts.keys().asSequence().associateWith(counts::getInt),
+            restoredCounts.keys().asSequence().associateWith(restoredCounts::getInt))
+        assertEquals(originalLibrary, fixture.storage.listImages() - fixture.settings.hiddenLibraryImages())
+        assertEquals("sisältö:$unused", fixture.storage.resolve(unused).readText())
+        assertTrue(fixture.storage.resolve(foreign).exists())
         val restored = fixture.database.contents
+        assertEquals(6, restored.cards.count { it.isCoreWord })
         assertEquals(contents.hotspots.single().wordForms, restored.hotspots.single().wordForms)
         assertEquals(listOf(1L, 20L, 30L), restored.folders.map { it.id })
         val reversePaths = restored.mediaPaths.associateWith { restoredPath ->
-            contents.mediaPaths.single { old -> fixture.storage.resolve(restoredPath).readText() == "sisältö:$old" }
+            complete.mediaPaths.single { old -> fixture.storage.resolve(restoredPath).readText() == "sisältö:$old" }
         }
+        assertEquals(BackupJson.validate(complete), restored.mapMedia(reversePaths))
+        assertTrue(fixture.work.listFiles()!!.isEmpty())
+    }
 
-        @Test fun legacyHotspotsWithoutFormsStillRestoreAndInvalidFormsAreRejected() {
-            val legacy = JSONObject(BackupJson.encode(contents))
-            legacy.getJSONArray("vsd_hotspot").getJSONObject(0).remove("word_forms")
-            assertNull(BackupJson.decode(legacy.toString()).hotspots.single().wordForms)
-            legacy.getJSONArray("vsd_hotspot").getJSONObject(0).put("word_forms", """{"inflections":42}""")
-            try {
-                BackupJson.decode(legacy.toString())
-                fail("Virheelliset sanamuodot hyväksyttiin.")
-            } catch (_: IllegalArgumentException) {
+    @Test fun legacyZipWithoutNewFieldsOrLibraryStillRestores() = runTest {
+        val fixture = Fixture(this)
+        fixture.populate()
+        fixture.settings.consumeSyllablePractice("card_7")
+        val data = JSONObject(BackupJson.encode(contents)).apply {
+            getJSONArray("vsd_hotspot").getJSONObject(0).remove("word_forms")
+            getJSONArray("kansio").let { rows ->
+                repeat(rows.length()) { rows.getJSONObject(it).remove("border_color") }
             }
         }
-        assertEquals(BackupJson.validate(contents), restored.mapMedia(reversePaths))
-        assertTrue(fixture.work.listFiles()!!.isEmpty())
+        val settings = JSONObject(BackupJson.encodeSettings(expectedSettings)).apply {
+            listOf("syllableLimitFirstThree", "shortenLongTileLabels", "scanModeEnabled", "scanIntervalMs",
+                "scanMethod", "scanIncludeNavigation", "scanShowManualControls").forEach(::remove)
+        }
+        val entries = contents.mediaPaths.associateWith { fixture.storage.resolve(it).readBytes() } +
+            mapOf("backup_data.json" to data.toString().toByteArray(), "settings.json" to settings.toString().toByteArray())
+        fixture.service.restoreArchive(ByteArrayInputStream(archive(entries)))
+        assertNull(fixture.database.contents.hotspots.single().wordForms)
+        assertEquals(green, fixture.database.contents.folders.first { it.id == 30L }.textColor)
+        val defaults = AppSettings()
+        assertEquals(expectedSettings.copy(syllableLimitFirstThree = false, shortenLongTileLabels = false,
+            scanModeEnabled = defaults.scanModeEnabled, scanIntervalMs = defaults.scanIntervalMs,
+            scanMethod = defaults.scanMethod, scanIncludeNavigation = defaults.scanIncludeNavigation,
+            scanShowManualControls = defaults.scanShowManualControls), fixture.settings.settings.first())
+        assertEquals("{}", fixture.settings.practiceCountsSnapshot())
+    }
+
+    @Test fun libraryCollisionDoesNotOverwriteOrDuplicateRestoredImages() = runTest {
+        val fixture = Fixture(this)
+        fixture.populate()
+        val path = "images/unused.png"
+        val libraryImage = fixture.storage.resolve(path).apply { writeText("sisältö:kirjaston kuva") }
+        val zip = fixture.export()
+        libraryImage.writeText("sisältö:eri kuva samalla nimellä")
+        repeat(2) { fixture.service.restoreArchive(ByteArrayInputStream(zip)) }
+        assertEquals("sisältö:eri kuva samalla nimellä", libraryImage.readText())
+        val library = fixture.storage.listImages() - fixture.settings.hiddenLibraryImages()
+        assertEquals(1, library.count { fixture.storage.resolve(it).readText() == "sisältö:kirjaston kuva" })
+        assertEquals(1, fixture.storage.listImages().count {
+            fixture.storage.resolve(it).readText() == "sisältö:kirjaston kuva"
+        })
+        assertFalse(path in library)
     }
 
     @Test fun invalidArchivesAndUnsafePathsNeverModifyExistingData() = runTest {
@@ -208,7 +264,7 @@ class BackupArchiveServiceTest {
 
     @Test fun settingsAreStrictAndAllFieldsRoundTrip() {
         assertEquals(expectedSettings, BackupJson.decodeSettings(BackupJson.encodeSettings(expectedSettings)))
-        val json = JSONObject(BackupJson.encodeSettings(expectedSettings)).apply { remove("scanIntervalMs") }
+        val json = JSONObject(BackupJson.encodeSettings(expectedSettings)).apply { remove("portraitColumns") }
         try {
             BackupJson.decodeSettings(json.toString())
             fail("Puuttuva asetus hyväksyttiin.")
@@ -256,8 +312,7 @@ class BackupArchiveServiceTest {
         assertEquals(listOf(31L, 30L), fixture.database.contents.folders
             .filter { it.parentId == 20L }.sortedBy { it.sortOrder }.map { it.id })
         assertEquals(listOf(17L, 7L), fixture.database.contents.cards.sortedBy { it.sortOrder }.map { it.id })
-        assertEquals("{}", fixture.settings.practiceCountsSnapshot())
-        repeat(3) { assertTrue(fixture.settings.consumeSyllablePractice("card_7")) }
+        assertEquals(3, JSONObject(fixture.settings.practiceCountsSnapshot()).getInt("card_7"))
         assertFalse(fixture.settings.consumeSyllablePractice("card_7"))
     }
 

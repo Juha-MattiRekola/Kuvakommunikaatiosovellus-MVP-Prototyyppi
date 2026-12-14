@@ -5,6 +5,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -13,7 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LinearProgressIndicator
@@ -80,18 +81,11 @@ private suspend fun AwaitPointerEventScope.waitForTileLift(pointerId: PointerId)
     }
 }
 
-data class TileDragActions(
-    val start: (Offset) -> Unit,
-    val move: (Offset) -> Unit,
-    val end: () -> Unit,
-    val cancel: () -> Unit,
-)
-
 data class TileEditActions(
     val edit: () -> Unit,
     val select: () -> Unit,
     val selected: Boolean = false,
-    val drag: TileDragActions? = null,
+    val deleting: Boolean = false,
 )
 
 fun contrastingColor(background: Color, preferred: Color): Color {
@@ -100,6 +94,22 @@ fun contrastingColor(background: Color, preferred: Color): Color {
     val opaque = preferred.copy(alpha = 1f)
     if (ratio(background, opaque) >= 3f) return opaque
     return if (ratio(background, Color.Black) >= ratio(background, Color.White)) Color.Black else Color.White
+}
+
+internal data class AacBorderColors(val color: Color, val contrastEdge: Color?)
+
+internal fun aacBorderColors(background: Color, preferred: Color): AacBorderColors {
+    val visible = preferred.compositeOver(background)
+    val contrasting = contrastingColor(background, visible)
+    return AacBorderColors(preferred, contrasting.takeUnless { it == visible })
+}
+
+internal fun parseColorOrNull(hex: String): Int? {
+    val value = hex.trim().takeIf { it.startsWith('#') }?.drop(1) ?: return null
+    if (value.length != 6 && value.length != 8) return null
+    if (value.any { it.digitToIntOrNull(16) == null }) return null
+    val argb = value.toLongOrNull(16) ?: return null
+    return (if (value.length == 6) argb or 0xFF000000L else argb).toInt()
 }
 
 private object FolderShape : Shape {
@@ -137,7 +147,6 @@ fun FolderTile(
         editActions = editActions,
         imageModifier = imageModifier,
         sceneFrame = vsd,
-        imageContentScale = if (folder.usesVsdCover) ContentScale.Crop else ContentScale.Fit,
         shortenLabel = shortenLabel,
     )
 }
@@ -185,7 +194,6 @@ private fun AacTile(
     imageModifier: Modifier,
     sceneFrame: Boolean = false,
     scanningSymbol: Boolean = false,
-    imageContentScale: ContentScale = ContentScale.Fit,
     shortenLabel: Boolean = false,
 ) {
     var pressed by remember { mutableStateOf(false) }
@@ -204,8 +212,8 @@ private fun AacTile(
     }
     val current by rememberUpdatedState(activation)
     val currentEdit by rememberUpdatedState(editActions)
-    var dragging by remember { mutableStateOf(false) }
     val foreground = contrastingColor(background, text)
+    val borderColors = aacBorderColors(background, border)
     Surface(
         modifier = modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .semantics(mergeDescendants = true) {
@@ -213,15 +221,16 @@ private fun AacTile(
                 role = Role.Button
                 if (editActions != null) {
                     selected = editActions.selected
-                    customActions = listOf(
+                    if (!editActions.deleting) customActions = listOf(
                         CustomAccessibilityAction("Muokkaa") { editActions.edit(); true },
-                        CustomAccessibilityAction("Valitse poistettavaksi") { editActions.select(); true },
+                        CustomAccessibilityAction("Vaihda muokkausvalinta") { editActions.select(); true },
                     )
                 }
                 if (pressed && minPressDurationMs > 0) stateDescription = "Pidä painettuna"
-                onClick(label = when (description) {
-                    "Kansio" -> "Avaa kansio"
-                    "Tilannekuvasivu" -> "Avaa tilannekuva"
+                onClick(label = when {
+                    editActions?.deleting == true -> if (editActions.selected) "Poista valinta" else "Valitse poistettavaksi"
+                    description == "Kansio" -> "Avaa kansio"
+                    description == "Tilannekuvasivu" -> "Avaa tilannekuva"
                     else -> "Valitse kuvakortti"
                 }) {
                     current.accessible()
@@ -235,48 +244,12 @@ private fun AacTile(
                 } else false
             }
             .focusable()
-            .pointerInput(editActions?.drag != null) {
-                if (currentEdit?.drag == null) return@pointerInput
-                try {
-                    awaitPointerEventScope {
-                        while (true) {
-                            // Tarkkaile ennen tap-tunnistinta, joka kuluttaa pitkän painalluksen.
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            if (dragging) {
-                                val pointer = event.changes.first()
-                                event.changes.forEach { it.consume() }
-                                if (event.changes.count { it.pressed } > 1) {
-                                    dragging = false
-                                    currentEdit?.drag?.cancel?.invoke()
-                                } else {
-                                    currentEdit?.drag?.move?.invoke(pointer.position)
-                                    if (!pointer.pressed) {
-                                        dragging = false
-                                        currentEdit?.drag?.end?.invoke()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } finally {
-                    if (dragging) {
-                        dragging = false
-                        currentEdit?.drag?.cancel?.invoke()
-                    }
-                }
-            }
-            .pointerInput(editActions != null, minPressDurationMs) {
+            .pointerInput(editActions != null, editActions?.deleting, minPressDurationMs) {
                 if (editActions != null) {
                     detectTapGestures(
                         onTap = { current.accessible() },
-                        onDoubleTap = { currentEdit?.edit?.invoke() },
-                        onLongPress = { position ->
-                            val drag = currentEdit?.drag
-                            if (drag != null) {
-                                dragging = true
-                                drag.start(position)
-                            } else currentEdit?.select?.invoke()
-                        },
+                        onDoubleTap = if (editActions.deleting) null else { { currentEdit?.edit?.invoke() } },
+                        onLongPress = if (editActions.deleting) null else { { currentEdit?.select?.invoke() } },
                     )
                     return@pointerInput
                 }
@@ -310,8 +283,8 @@ private fun AacTile(
             },
         shape = shape, color = background, contentColor = foreground,
         border = BorderStroke(
-            if (pressed || editActions?.selected == true) 4.dp else 2.dp,
-            if (pressed || editActions?.selected == true) foreground else contrastingColor(background, border),
+            if (pressed) 4.dp else 3.dp,
+            borderColors.color,
         ),
     ) {
       BoxWithConstraints(
@@ -319,7 +292,7 @@ private fun AacTile(
               // Katkoviivainen kuvakehys erottaa tilannekuvasivun tavallisesta kansiosta.
               val inset = 5.dp.toPx()
               drawRoundRect(
-                  color = foreground,
+                  color = borderColors.color,
                   topLeft = Offset(inset, inset),
                   size = Size(size.width - inset * 2, size.height - inset * 2),
                   cornerRadius = CornerRadius(6.dp.toPx()),
@@ -329,8 +302,13 @@ private fun AacTile(
           } else Modifier,
           propagateMinConstraints = !sceneFrame,
       ) {
+        val tileWidth = maxWidth
+        val tileHeight = maxHeight
+        borderColors.contrastEdge?.let { edge ->
+            Box(Modifier.matchParentSize().padding(if (pressed) 4.dp else 3.dp).border(1.dp, edge, shape))
+        }
         Column((if (sceneFrame) Modifier.fillMaxSize() else Modifier)
-            .padding(top = if (compact) 6.dp else if (sceneFrame) 30.dp else 14.dp, start = 6.dp, end = 6.dp, bottom = 8.dp),
+            .padding(top = if (sceneFrame) 25.dp else 5.dp, start = 4.dp, end = 4.dp, bottom = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             if (showImage && scanningSymbol) {
                 AacImage(images, Modifier.requiredSize(36.dp), foreground)
@@ -338,24 +316,29 @@ private fun AacTile(
             } else if (showImage) BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().testTag("tile-image"),
                 contentAlignment = Alignment.Center) {
                 AacImage(images, Modifier.size(minOf(maxWidth, maxHeight)).then(imageModifier), foreground,
-                    contentScale = imageContentScale)
+                    contentScale = ContentScale.Crop, symbolPadding = 1.dp)
+            }
+            if (showImage && !scanningSymbol) Spacer(Modifier.height(2.dp))
+            val labelStyle = when {
+                scanningSymbol -> MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 14.sp)
+                tileWidth < 90.dp -> MaterialTheme.typography.bodySmall.copy(lineHeight = 14.sp)
+                compact || tileWidth < 120.dp -> MaterialTheme.typography.bodyMedium.copy(lineHeight = 17.sp)
+                else -> MaterialTheme.typography.titleMedium
             }
             Text(label, modifier = if (showImage && !scanningSymbol)
-                Modifier.weight(if (shortenLabel) .3f else 1f, fill = false) else Modifier,
-                style = if (scanningSymbol) MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 14.sp)
-                else if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
+                Modifier.heightIn(max = tileHeight * .42f) else Modifier,
+                style = labelStyle,
                 textAlign = TextAlign.Center, softWrap = !shortenLabel,
                 maxLines = if (shortenLabel) 1 else if (scanningSymbol) 2 else if (compact) 4 else 3,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            if (minPressDurationMs > 0 && editActions == null) {
-                LinearProgressIndicator(
-                    progress = { if (holdCompleted) 1f else progress.value },
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
-                        .graphicsLayer { alpha = if (pressed) 1f else 0f },
-                    color = foreground,
-                    trackColor = foreground.copy(alpha = .15f),
-                )
-            }
+        }
+        if (minPressDurationMs > 0 && editActions == null && pressed) {
+            LinearProgressIndicator(
+                progress = { if (holdCompleted) 1f else progress.value },
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                color = foreground,
+                trackColor = foreground.copy(alpha = .15f),
+            )
         }
         val showSceneLabel = !shortenLabel && maxWidth >= 140.dp
         if (sceneFrame) Row(
@@ -369,9 +352,16 @@ private fun AacTile(
             if (showSceneLabel) Text("Tilannekuva", color = background,
                 style = MaterialTheme.typography.labelSmall, maxLines = 1)
         }
-        if (editActions?.selected == true) Icon(Icons.Default.CheckCircle, null,
-            Modifier.align(Alignment.TopEnd).padding(4.dp).size(20.dp)
-                .background(background, RoundedCornerShape(10.dp)), tint = foreground)
+        if (editActions?.selected == true) {
+            val selectionColor = if (editActions.deleting) Color(0xFF8B0000) else Color(0xFF0D2B52)
+            Box(Modifier.matchParentSize().padding(4.dp).border(2.dp, selectionColor, shape))
+            Box(Modifier.align(Alignment.TopEnd).padding(5.dp).size(26.dp)
+               .background(selectionColor, androidx.compose.foundation.shape.CircleShape)
+               .border(1.dp, Color.White, androidx.compose.foundation.shape.CircleShape),
+               contentAlignment = Alignment.Center) {
+               Icon(Icons.Default.Check, null, Modifier.size(19.dp), tint = Color.White)
+            }
+        }
       }
     }
 }

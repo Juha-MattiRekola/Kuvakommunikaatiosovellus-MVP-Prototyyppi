@@ -34,8 +34,9 @@ internal fun WordFormFields(
         return
     }
     var inflections by remember { mutableStateOf(forms.inflections.joinToString(", ")) }
+    val canSuggestInflections = remember(label) { FinnishInflectionSuggester.canSuggest(label) }
     LaunchedEffect(forms.inflections) {
-        if (inflections.split(',').map(String::trim).filter(String::isNotBlank) != forms.inflections)
+        if (WordFormsParser.parseInflectionInput(inflections) != forms.inflections)
             inflections = forms.inflections.joinToString(", ")
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -49,10 +50,11 @@ internal fun WordFormFields(
         OutlinedTextField(inflections, { inflections = it; onInflections(it) },
             Modifier.fillMaxWidth().then(input.fieldModifier()), enabled = enabled,
             label = { Text("Taivutusmuodot") }, placeholder = { Text("omenan, omenaa, omenalle") },
+            maxLines = 4,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = input.keyboardActions)
         OutlinedButton({ input.dismiss(); suggestInflections() }, Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            enabled = enabled && FinnishInflectionSuggester.suggest(label).isNotEmpty()) { Text("Ehdota taivutusmuotoja") }
-        Text("Ehdotukset toimivat ilman verkkoa. Tarkista muodot, erityisesti nimet ja yhdyssanat.",
+            enabled = enabled && canSuggestInflections) { Text("Ehdota taivutusmuotoja") }
+        Text("Painike lisää puuttuvat ehdotukset omien muotojesi perään. Tarkista etenkin nimet ja yhdyssanat.",
             style = MaterialTheme.typography.bodySmall)
     }
 }

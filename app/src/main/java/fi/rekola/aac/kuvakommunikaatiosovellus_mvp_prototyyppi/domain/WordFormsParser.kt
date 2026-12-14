@@ -1,12 +1,22 @@
 package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain
 
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.WordSupportMode
+import java.text.Normalizer
+import java.util.Locale
+
+private val finnishLocale = Locale.forLanguageTag("fi-FI")
 
 data class WordForms(val syllables: String = "", val inflections: List<String> = emptyList()) {
     fun display(mode: WordSupportMode): String = when (mode) {
         WordSupportMode.OFF -> ""
         WordSupportMode.SYLLABLES -> syllables
         WordSupportMode.INFLECTIONS -> inflections.joinToString(" · ")
+    }
+
+    fun withInflectionSuggestions(suggestions: List<String>): WordForms {
+        fun key(form: String) = Normalizer.normalize(form.trim(), Normalizer.Form.NFC).lowercase(finnishLocale)
+        val seen = inflections.mapTo(mutableSetOf(), ::key)
+        return copy(inflections = inflections + suggestions.filter { seen.add(key(it)) })
     }
 }
 
@@ -16,6 +26,9 @@ data class WordForms(val syllables: String = "", val inflections: List<String> =
  * kentät ilmoitetaan IllegalArgumentException-virheenä. Ei Android- tai JSON-kirjastoriippuvuutta.
  */
 object WordFormsParser {
+    fun parseInflectionInput(value: String): List<String> =
+        value.split(',').map(String::trim).filter(String::isNotEmpty)
+
     fun parse(value: String?): WordForms {
         if (value.isNullOrBlank()) return WordForms()
         return Reader(value).read()

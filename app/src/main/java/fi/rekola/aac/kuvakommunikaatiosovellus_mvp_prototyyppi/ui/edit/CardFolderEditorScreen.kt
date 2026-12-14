@@ -246,11 +246,10 @@ fun CardFolderEditorScreen(
                 }
                 ImageControls(draft, vm, !blocked)
             }
-            ColorPalette("Taustaväri", draft.bgColor, !blocked, vm::setBackground)
+            ColorPalette("Taustaväri", draft.bgColor, !blocked, choose = vm::setBackground)
+            val borderColor = draft.card?.borderColor ?: draft.folder?.textColor
+            if (borderColor != null) ColorPalette("Reunaväri", borderColor, !blocked, border = true, choose = vm::setBorder)
             draft.card?.let { card ->
-                ColorPalette("Reunaväri", card.borderColor, !blocked) { color ->
-                    vm.updateDraft { d -> d.copy(card = card.copy(borderColor = color)) }
-                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -273,9 +272,13 @@ fun CardFolderEditorScreen(
                     vm.updateDraft { d -> d.copy(card = card.copy(speechPitch = value)) }
                 }
                 key(state.draftIndex) {
-                    WordFormFields(card.wordForms, draft.label, !blocked, input,
-                        { vm.setSyllables(it) }, { vm.setInflections(it) },
-                        { vm.suggestSyllables() }, { vm.suggestInflections() }, { vm.clearWordForms() })
+                    WordFormFields(
+                        raw = card.wordForms, label = card.label, enabled = !blocked, input = input,
+                        onSyllables = { vm.setSyllables(it) }, onInflections = { vm.setInflections(it) },
+                        suggestSyllables = { vm.suggestSyllables() },
+                        suggestInflections = { vm.suggestInflections() },
+                        clear = { vm.clearWordForms() },
+                    )
                 }
             }
             HorizontalDivider()
@@ -492,18 +495,27 @@ private fun ValueSlider(label: String, value: Float, range: ClosedFloatingPointR
 }
 
 private val palette = listOf(
-    "Valkoinen" to 0xFFFFFFFF.toInt(), "Musta" to 0xFF000000.toInt(),
-    "Keltainen" to 0xFFFFF3CD.toInt(), "Sininen" to 0xFFB3D9FF.toInt(),
-    "Vihreä" to 0xFFC8E6C9.toInt(), "Punainen" to 0xFFFFCDD2.toInt(),
-    "Violetti" to 0xFFE1BEE7.toInt(), "Oranssi" to 0xFFFFCC80.toInt(),
+    "Valkoinen" to "#FFFFFF", "Musta" to "#000000",
+    "Keltainen" to "#FFF3CD", "Sininen" to "#B3D9FF",
+    "Vihreä" to "#C8E6C9", "Punainen" to "#FFCDD2",
+    "Violetti" to "#E1BEE7", "Oranssi" to "#FFCC80",
+)
+
+private val strongBorderColors = listOf(
+    "Kullankeltainen" to "#9A6700", "Tumma sininen" to "#1565C0",
+    "Tumma vihreä" to "#2E7D32", "Tumma punainen" to "#C62828",
+    "Tumma violetti" to "#6A1B9A", "Tumma oranssi" to "#A84400",
 )
 
 @Composable
-internal fun ColorPalette(label: String, value: Int, enabled: Boolean, choose: (Int) -> Unit) {
+internal fun ColorPalette(label: String, value: Int, enabled: Boolean, border: Boolean = false, choose: (Int) -> Unit) {
     Text(label, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
     FlowRow(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        palette.forEach { (name, color) ->
+        val options = if (border) strongBorderColors + palette else palette
+        val swatches = options.map { (name, hex) -> name to checkNotNull(parseColorOrNull(hex)) }
+        val currentSwatch = if (swatches.none { (_, color) -> color == value }) listOf("Nykyinen väri" to value) else emptyList()
+        (currentSwatch + swatches).forEach { (name, color) ->
             Button({ choose(color) }, Modifier.heightIn(min = 48.dp).semantics { selected = value == color },
                 enabled = enabled, colors = ButtonDefaults.buttonColors(containerColor = Color(color),
                     contentColor = contrastingColor(Color(color), Color.Black))) {

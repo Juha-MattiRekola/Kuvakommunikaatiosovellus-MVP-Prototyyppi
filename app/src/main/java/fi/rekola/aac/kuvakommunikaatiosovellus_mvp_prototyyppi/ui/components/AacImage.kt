@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvaresurssiEntity
@@ -33,13 +34,14 @@ fun AacImage(
     modifier: Modifier = Modifier,
     tint: Color = MaterialTheme.colorScheme.onSurface,
     contentScale: ContentScale = ContentScale.Fit,
+    symbolPadding: Dp = 4.dp,
 ) {
     val context = LocalContext.current
     val storage = remember(context) { MediaStorageManager(context) }
     Box(modifier.aspectRatio(1f).clipToBounds()) {
         if (images.isEmpty()) Icon(
             Icons.Default.Image, contentDescription = null,
-            modifier = Modifier.fillMaxSize().padding(4.dp), tint = tint,
+            modifier = Modifier.fillMaxSize().padding(symbolPadding), tint = tint,
         )
         images.sortedWith(compareBy({ it.sortOrder }, { it.id })).forEach { image ->
             val transformed = Modifier.fillMaxSize().graphicsLayer {
@@ -51,7 +53,7 @@ fun AacImage(
             }
             if (image.imagePath.startsWith("icon:")) {
                 Icon(symbol(image.imagePath.removePrefix("icon:")), null,
-                    transformed.padding(4.dp), tint = tint)
+                    transformed.padding(symbolPadding), tint = tint)
             } else {
                 val file = remember(image.imagePath, storage) {
                     try {

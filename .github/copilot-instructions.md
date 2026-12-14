@@ -43,5 +43,5 @@ Noudata täsmälleen seuraavaa tietomallia:
 - **Muokkaustila:**
     - Kelluva `+`-painike uuden kansion/kortin luontiin (sisäinen symbolikirjasto, galleria, kamera + tarkistus + nipistys/raahauskohdistus).
     - Kortin muokkaus tuplapainalluksella, reaaliaikainen esikatselu, automaattitallennus takaisin-painikkeella, peruutus punaisella rastilla.
-    - Pehmeä poisto (`is_deleted = true`) pitkällä painalluksella + roskakori/monivalinta + moniportainen **Kumoa**-toiminto.
+    - Pehmeä poisto (`is_deleted = true`) erillisessä **Poista**-tilassa napauttamalla valitut kohteet ja vahvistamalla poisto; moniportainen **Kumoa**-toiminto. Pitkä painallus normaalitilassa aloittaa vain muokkausvalinnan.
 - **Aloitussanasto:** Esitäytä Room-tietokanta ensimmäisellä käynnistyksellä valmiilla perussanastolla (muutama kansio ja ydinsanat), jotta sovellus on heti käyttövalmis.

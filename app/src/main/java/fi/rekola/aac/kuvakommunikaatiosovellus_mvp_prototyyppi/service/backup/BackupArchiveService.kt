@@ -8,6 +8,7 @@ import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -17,7 +18,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -35,14 +35,16 @@ class BackupArchiveService(
         mutex.withLock {
             try {
                 val data = BackupJson.validate(repository.exportContents())
-                val currentSettings = settings.settings.first()
-                val dataJson = BackupJson.encode(data).toByteArray(Charsets.UTF_8)
-                val settingsJson = BackupJson.encodeSettings(currentSettings).toByteArray(Charsets.UTF_8)
+                val snapshot = settings.backupSnapshot()
+                val library = storage.listImages().toSet() - snapshot.hiddenLibraryImages
+                val mediaPaths = data.mediaPaths + library
+                val dataJson = BackupJson.encode(data, library).toByteArray(Charsets.UTF_8)
+                val settingsJson = BackupJson.encodeSettings(snapshot.settings, snapshot.practiceCounts).toByteArray(Charsets.UTF_8)
                 BackupJson.decodeSettings(settingsJson.toString(Charsets.UTF_8))
                 require(dataJson.size <= MAX_JSON_BYTES && settingsJson.size <= MAX_JSON_BYTES &&
-                    data.mediaPaths.size + 2 <= MAX_ENTRIES) { "Varmuuskopio on liian suuri." }
+                    mediaPaths.size + 2 <= MAX_ENTRIES) { "Varmuuskopio on liian suuri." }
                 var total = dataJson.size.toLong() + settingsJson.size
-                data.mediaPaths.forEach {
+                mediaPaths.forEach {
                     val file = storage.resolve(it)
                     if (!file.isFile || file.length() == 0L) throw IOException("Varmuuskopiosta puuttuisi mediatiedosto.")
                     total += file.length()
@@ -56,7 +58,7 @@ class BackupArchiveService(
                     }
                     write(DATA) { zip.write(dataJson) }
                     write(SETTINGS) { zip.write(settingsJson) }
-                    data.mediaPaths.sorted().forEach { path ->
+                    mediaPaths.sorted().forEach { path ->
                         write(path) { storage.resolve(path).inputStream().use { it.copyTo(zip) } }
                     }
                 }
@@ -95,24 +97,53 @@ class BackupArchiveService(
                 val entryCount = ZipFile(archive).use { it.size() }
                 require(entryCount in 2..MAX_ENTRIES) { "Varmuuskopio on puutteellinen tai liian suuri." }
                 val entries = archive.inputStream().use { extract(it, stage) }
-                val data = BackupJson.decode(required(entries, DATA).readText(Charsets.UTF_8))
-                val restoredSettings = BackupJson.decodeSettings(required(entries, SETTINGS).readText(Charsets.UTF_8))
-                data.mediaPaths.forEach { path ->
+                val dataJson = required(entries, DATA).readText(Charsets.UTF_8)
+                val settingsJson = required(entries, SETTINGS).readText(Charsets.UTF_8)
+                val data = BackupJson.decode(dataJson)
+                val library = BackupJson.decodeLibraryImages(dataJson)
+                val restoredSettings = BackupJson.decodeSettings(settingsJson)
+                val practiceCounts = BackupJson.decodePracticeCounts(settingsJson)
+                val previous = settings.backupSnapshot()
+                val previousLibrary = if (library != null) storage.listImages().toSet() else emptySet()
+                val mediaPaths = data.mediaPaths + library.orEmpty()
+                mediaPaths.forEach { path ->
                     storage.resolve(path)
-                    require(required(entries, path).length() > 0) { "Varmuuskopion mediatiedosto on tyhjä." }
+                    val file = required(entries, path)
+                    require(file.length() > 0) { "Varmuuskopion mediatiedosto on tyhjä." }
+                    if (path in library.orEmpty()) require(storage.isLibraryImage(path, file)) {
+                        "Varmuuskopion kirjastokuvaa ei voi lukea."
+                    }
                 }
-                val paths = data.mediaPaths.associateWith { path ->
-                    val target = "${path.substringBefore('/')}/restore_${UUID.randomUUID()}/${path.substringAfterLast('/')}"
+                val paths = mediaPaths.associateWith { path ->
+                    val extracted = required(entries, path)
+                    val original = storage.resolve(path)
+                    val isLibraryImage = path in library.orEmpty()
+                    if (isLibraryImage && sameFileContents(original, extracted)) return@associateWith path
+                    val target = when {
+                        isLibraryImage && canCreateAt(original) -> path
+                        isLibraryImage -> {
+                            val alternate = "images/restore_${libraryFingerprint(path, extracted)}/${path.substringAfterLast('/')}"
+                            val alternateFile = storage.resolve(alternate)
+                            if (sameFileContents(alternateFile, extracted)) return@associateWith alternate
+                            if (canCreateAt(alternateFile)) alternate else uniqueMediaPath(path)
+                        }
+                        else -> uniqueMediaPath(path)
+                    }
                     val file = storage.resolve(target)
-                    check(file.parentFile?.mkdirs() == true) { "Mediakansiota ei voitu luoda." }
+                    val parent = checkNotNull(file.parentFile)
+                    check(parent.isDirectory || parent.mkdirs()) { "Mediakansiota ei voitu luoda." }
+                    check(file.createNewFile()) { "Mediatiedosto on jo olemassa." }
                     createdPaths += target
-                    required(entries, path).inputStream().use { source ->
+                    extracted.inputStream().use { source ->
                         file.outputStream().use { destination -> source.copyTo(destination) }
                     }
                     target
                 }
-                val previousSettings = settings.settings.first()
-                val previousPracticeCounts = settings.practiceCountsSnapshot()
+                // Säilytä vanhat tiedostot levyllä, mutta näytä vain varmuuskopion kirjasto.
+                val hiddenImages = if (library == null) previous.hiddenLibraryImages else {
+                    val restoredLibrary = library.mapTo(mutableSetOf(), paths::getValue)
+                    (previousLibrary + paths.values.filter { it.startsWith("images/") }) - restoredLibrary
+                }
                 if (!stage.deleteRecursively()) throw IOException("Palautuksen väliaikaistiedostoja ei voitu poistaa.")
                 // Room ja DataStore eivät jaa transaktiota. Säilytä vanha media ja peru
                 // asetukset, jos tietokannan transaktio (myös commit) epäonnistuu.
@@ -121,13 +152,14 @@ class BackupArchiveService(
                     try {
                         repository.replaceContents(data.mapMedia(paths)) {
                             settingsAttempted = true
-                            settings.restoreSettings(restoredSettings)
+                            settings.restoreSnapshot(previous.copy(settings = restoredSettings,
+                                practiceCounts = practiceCounts, hiddenLibraryImages = hiddenImages))
                         }
                         committed = true
                     } catch (error: Exception) {
                         if (settingsAttempted) {
                             try {
-                                settings.restoreSettings(previousSettings, previousPracticeCounts)
+                                settings.restoreSnapshot(previous)
                             } catch (rollback: Exception) {
                                 error.addSuppressed(rollback)
                                 throw IOException("Palautus keskeytyi. Asetusten palauttaminen epäonnistui. Tarkista tallennustila.", error)
@@ -153,6 +185,39 @@ class BackupArchiveService(
 
     private fun required(entries: Map<String, File>, name: String): File =
         entries[name] ?: throw IOException("Varmuuskopiosta puuttuu tiedosto: $name")
+
+    private fun canCreateAt(file: File): Boolean = !file.exists() &&
+        generateSequence(file.parentFile) { it.parentFile }.none { it.exists() && !it.isDirectory }
+
+    private fun uniqueMediaPath(path: String): String =
+        "${path.substringBefore('/')}/restore_${UUID.randomUUID()}/${path.substringAfterLast('/')}"
+
+    private fun libraryFingerprint(path: String, file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(path.toByteArray(Charsets.UTF_8))
+        digest.update(0.toByte())
+        file.forEachBlock { buffer, count -> digest.update(buffer, 0, count) }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun sameFileContents(first: File, second: File): Boolean {
+        if (!first.isFile || first.length() != second.length()) return false
+        return java.io.DataInputStream(first.inputStream().buffered()).use { left ->
+            java.io.DataInputStream(second.inputStream().buffered()).use { right ->
+                val a = ByteArray(DEFAULT_BUFFER_SIZE)
+                val b = ByteArray(DEFAULT_BUFFER_SIZE)
+                var remaining = second.length()
+                while (remaining > 0) {
+                    val size = minOf(remaining, a.size.toLong()).toInt()
+                    left.readFully(a, 0, size)
+                    right.readFully(b, 0, size)
+                    if ((0 until size).any { a[it] != b[it] }) return false
+                    remaining -= size
+                }
+                true
+            }
+        }
+    }
 
     private fun extract(input: InputStream, stage: File): Map<String, File> {
         val entries = linkedMapOf<String, File>()

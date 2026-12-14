@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -17,11 +18,17 @@ import org.json.JSONObject
 
 val Context.aacSettingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "aac_settings")
 
+internal data class BackupSettingsSnapshot(
+    val settings: AppSettings,
+    val practiceCounts: String,
+    val hiddenLibraryImages: Set<String>,
+)
+
 class SettingsDataStore(private val dataStore: DataStore<Preferences>) {
     val settings: Flow<AppSettings> = dataStore.data.map(::read)
 
     suspend fun update(transform: (AppSettings) -> AppSettings) {
-        updateSettings(null, transform)
+        updateSettings(transform = transform)
     }
 
     suspend fun consumeSyllablePractice(key: String): Boolean {
@@ -46,18 +53,32 @@ class SettingsDataStore(private val dataStore: DataStore<Preferences>) {
     suspend fun practiceCountsSnapshot(): String =
         dataStore.data.first()[Keys.syllablePracticeCounts] ?: "{}"
 
+    suspend fun hiddenLibraryImages(): Set<String> =
+        dataStore.data.first()[Keys.hiddenLibraryImages].orEmpty()
+
+    internal suspend fun backupSnapshot(): BackupSettingsSnapshot = dataStore.data.first().let {
+        BackupSettingsSnapshot(read(it), it[Keys.syllablePracticeCounts] ?: "{}",
+            it[Keys.hiddenLibraryImages].orEmpty())
+    }
+
     // Restore settings and the content-specific counters in the same DataStore write.
     suspend fun restoreSettings(settings: AppSettings, practiceCounts: String = "{}") {
         updateSettings(practiceCounts) { settings }
     }
 
+    internal suspend fun restoreSnapshot(snapshot: BackupSettingsSnapshot) {
+        updateSettings(snapshot.practiceCounts, snapshot.hiddenLibraryImages) { snapshot.settings }
+    }
+
     private suspend fun updateSettings(
-        practiceCounts: String?,
+        practiceCounts: String? = null,
+        hiddenLibraryImages: Set<String>? = null,
         transform: (AppSettings) -> AppSettings,
     ) {
         dataStore.edit { preferences ->
             val settings = transform(read(preferences))
             if (practiceCounts != null) preferences[Keys.syllablePracticeCounts] = practiceCounts
+            if (hiddenLibraryImages != null) preferences[Keys.hiddenLibraryImages] = hiddenLibraryImages
             preferences[Keys.portraitColumns] = settings.portraitColumns
             preferences[Keys.landscapeColumns] = settings.landscapeColumns
             preferences[Keys.shortenLongTileLabels] = settings.shortenLongTileLabels
@@ -146,6 +167,7 @@ class SettingsDataStore(private val dataStore: DataStore<Preferences>) {
         val wordSupportMode = stringPreferencesKey("word_support_mode")
         val syllableLimitFirstThree = booleanPreferencesKey("syllable_limit_first_three")
         val syllablePracticeCounts = stringPreferencesKey("syllable_practice_counts")
+        val hiddenLibraryImages = stringSetPreferencesKey("hidden_library_images")
         val editProtectionType = stringPreferencesKey("edit_protection_type")
         val editPinCode = stringPreferencesKey("edit_pin_code")
         val keepScreenOnMode = stringPreferencesKey("keep_screen_on_mode")

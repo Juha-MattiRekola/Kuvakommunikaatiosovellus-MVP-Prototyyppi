@@ -50,27 +50,14 @@ class EditViewModelTest {
     @After fun tearDown() { store.clear(); Dispatchers.resetMain() }
     private fun start() { vm.startSession(2); }
 
-    @Test fun `new card inflections follow latest name after exactly 350 ms of idle time`() = runTest(dispatcher) {
+    @Test fun `typing and saving new card names does not suggest inflections`() = runTest(dispatcher) {
         start(); runCurrent()
         vm.newContent(false); vm.updateDraft { it.withLabel("Koti") }; runCurrent()
-        advanceTimeBy(349); runCurrent()
-        assertTrue(WordFormsParser.parse(vm.uiState.value.draft!!.card!!.wordForms).inflections.isEmpty())
-        advanceTimeBy(1); runCurrent()
-        assertEquals(FinnishInflectionSuggester.suggest("koti"),
-            WordFormsParser.parse(vm.uiState.value.draft!!.card!!.wordForms).inflections)
-        vm.updateDraft { it.withLabel("Mai") }; runCurrent(); advanceTimeBy(200)
-        vm.updateDraft { it.withLabel("Maito") }; runCurrent(); advanceTimeBy(349); runCurrent()
-        assertTrue("kodin" in WordFormsParser.parse(vm.uiState.value.draft!!.card!!.wordForms).inflections)
-        advanceTimeBy(1); runCurrent()
-        assertTrue("maidon" in WordFormsParser.parse(vm.uiState.value.draft!!.card!!.wordForms).inflections)
-        assertFalse(vm.uiState.value.draft!!.hasUserManuallyEditedInflections)
-    }
-
-    @Test fun `new card immediate autosave generates forms even before debounce`() = runTest(dispatcher) {
-        start(); runCurrent()
-        vm.newContent(false); vm.updateDraft { it.withLabel("Vesi") }
+        advanceTimeBy(500); runCurrent()
+        assertNull(vm.uiState.value.draft!!.card!!.wordForms)
+        vm.updateDraft { it.withLabel("Vesi") }
         vm.saveEditor(); runCurrent()
-        assertTrue("vettä" in WordFormsParser.parse(repository.cards.value.last().card.wordForms).inflections)
+        assertNull(repository.cards.value.last().card.wordForms)
     }
 
     @Test fun `manual inflections and deliberate empty field survive renaming and autosave`() = runTest(dispatcher) {
@@ -78,7 +65,6 @@ class EditViewModelTest {
         vm.newContent(false); vm.updateDraft { it.withLabel("Koti") }
         vm.setInflections("oma muoto, toinen")
         vm.updateDraft { it.withLabel("Maito") }; runCurrent(); advanceTimeBy(400); runCurrent()
-        assertTrue(vm.uiState.value.draft!!.hasUserManuallyEditedInflections)
         assertEquals(listOf("oma muoto", "toinen"),
             WordFormsParser.parse(vm.uiState.value.draft!!.card!!.wordForms).inflections)
         vm.setInflections(""); vm.updateDraft { it.withLabel("Leipä") }
@@ -104,49 +90,54 @@ class EditViewModelTest {
         assertNull(repository.cards.value.first { it.card.id == 11L }.card.wordForms)
     }
 
-    @Test fun `suggestion buttons replace only their own field and stop automatic overwrites`() = runTest(dispatcher) {
+    @Test fun `card suggestions append only missing forms without changing original forms or syllables`() = runTest(dispatcher) {
         start(); runCurrent()
         vm.newContent(false); vm.updateDraft { it.withLabel("Omena") }
-        vm.setInflections("oma muoto"); vm.suggestSyllables()
-        assertEquals(WordForms("O-me-na", listOf("oma muoto")),
+        val manual = listOf("Oma muoto", "OMENAN", "omenan", "OMENAA")
+        val expected = WordForms("O-me-na", manual + FinnishInflectionSuggester.suggest("omena").drop(2))
+        vm.setInflections(manual.joinToString(", ")); vm.suggestSyllables()
+        assertEquals(WordForms("O-me-na", manual),
             WordFormsParser.parse(vm.uiState.value.draft!!.card!!.wordForms))
         vm.suggestInflections()
-        assertEquals(WordForms("O-me-na", FinnishInflectionSuggester.suggest("omena")),
+        vm.suggestInflections()
+        assertEquals(expected,
             WordFormsParser.parse(vm.uiState.value.draft!!.card!!.wordForms))
         vm.updateDraft { it.withLabel("Koti") }; runCurrent(); advanceTimeBy(400); runCurrent()
         vm.saveEditor(); runCurrent()
-        assertEquals(WordForms("O-me-na", FinnishInflectionSuggester.suggest("omena")),
-            WordFormsParser.parse(repository.cards.value.last().card.wordForms))
+        assertEquals(expected, WordFormsParser.parse(repository.cards.value.last().card.wordForms))
     }
 
-    @Test fun `new hotspots debounce independently and autosave preserves manually cleared forms`() = runTest(dispatcher) {
+    @Test fun `typing and saving new hotspot labels never suggests forms without pressing the button`() = runTest(dispatcher) {
         start(); runCurrent()
         vm.newVsdPage(); vm.updateDraft { it.withLabel("Sivu") }; vm.setVsdBackground("icon:home")
         val first = vm.addHotspot(VsdHotspotCoords.Rectangle(.1f, .1f, .3f, .3f))
         val second = vm.addHotspot(VsdHotspotCoords.Circle(.7f, .7f, .1f))
         vm.updateHotspot(first) { it.copy(label = "Koti") }
         vm.updateHotspot(second) { it.copy(label = "Maito") }
-        runCurrent(); advanceTimeBy(350); runCurrent()
+        runCurrent(); advanceTimeBy(500); runCurrent()
+        assertTrue(vm.uiState.value.draft!!.hotspots.all { it.wordForms == null })
+        vm.suggestInflections(first)
         assertTrue("kodin" in WordFormsParser.parse(vm.uiState.value.draft!!.hotspots.first().wordForms).inflections)
-        assertTrue("maidon" in WordFormsParser.parse(vm.uiState.value.draft!!.hotspots.last().wordForms).inflections)
-        vm.setInflections("", first)
+        assertNull(vm.uiState.value.draft!!.hotspots.last().wordForms)
+        vm.clearWordForms(first)
         vm.updateHotspot(first) { it.copy(label = "Käsi") }
         vm.updateHotspot(second) { it.copy(label = "Leipä") }
         vm.saveEditor(); runCurrent()
-        assertTrue(WordFormsParser.parse(repository.hotspots.value.first().wordForms).inflections.isEmpty())
-        assertTrue("leivän" in WordFormsParser.parse(repository.hotspots.value.last().wordForms).inflections)
+        assertTrue(repository.hotspots.value.all { it.wordForms == null })
     }
 
-    @Test fun `hotspot support buttons preserve other field and existing hotspot forms never auto change`() = runTest(dispatcher) {
+    @Test fun `hotspot suggestions preserve original forms and syllables across saving and renaming`() = runTest(dispatcher) {
         start(); runCurrent()
         vm.newVsdPage(); vm.updateDraft { it.withLabel("Sivu") }; vm.setVsdBackground("icon:home")
         val id = vm.addHotspot(VsdHotspotCoords.Rectangle(.1f, .1f, .3f, .3f))
         vm.updateHotspot(id) { it.copy(label = "Vesi") }
-        vm.setInflections("oma", id); vm.suggestSyllables(id)
-        assertEquals(WordForms("Ve-si", listOf("oma")),
+        val manual = listOf("oma", "VETTA\u0308", "VEDEN")
+        vm.setInflections(manual.joinToString(", "), id); vm.suggestSyllables(id)
+        assertEquals(WordForms("Ve-si", manual),
             WordFormsParser.parse(vm.uiState.value.draft!!.hotspots.single().wordForms))
         vm.suggestInflections(id)
-        val expected = WordForms("Ve-si", FinnishInflectionSuggester.suggest("vesi"))
+        vm.suggestInflections(id)
+        val expected = WordForms("Ve-si", manual + FinnishInflectionSuggester.suggest("vesi").drop(2))
         assertEquals(expected, WordFormsParser.parse(vm.uiState.value.draft!!.hotspots.single().wordForms))
         vm.saveEditor(); runCurrent()
         val saved = repository.hotspots.value.single()
@@ -156,20 +147,19 @@ class EditViewModelTest {
         assertEquals(expected, WordFormsParser.parse(repository.hotspots.value.single().wordForms))
     }
 
-    @Test fun `batch drafts keep automatic and manual form state separate and cancelled timers cannot affect new drafts`() = runTest(dispatcher) {
+    @Test fun `batch suggestions affect only the active draft and cancel discards them`() = runTest(dispatcher) {
         start(); runCurrent()
         vm.newContent(false); vm.updateDraft { it.withLabel("Omena") }
         vm.addImages(listOf("icon:home", "icon:water_drop"), separateCards = true)
-        vm.setInflections("oma"); vm.moveDraft(1); vm.updateDraft { it.withLabel("Maito") }
+        vm.setInflections("oma"); vm.moveDraft(1); vm.updateDraft { it.withLabel("Maito") }; vm.suggestInflections()
         vm.saveEditor(); runCurrent()
         assertEquals(listOf("oma"), WordFormsParser.parse(repository.cards.value.takeLast(2).first().card.wordForms).inflections)
         assertTrue("maidon" in WordFormsParser.parse(repository.cards.value.last().card.wordForms).inflections)
-        vm.newContent(false); vm.updateDraft { it.withLabel("Koti") }; runCurrent(); advanceTimeBy(200)
+        vm.newContent(false); vm.updateDraft { it.withLabel("Koti") }; vm.suggestInflections()
         vm.cancelEditor(); runCurrent()
         vm.newContent(false); vm.updateDraft { it.withLabel("Vesi") }; vm.saveEditor(); runCurrent()
-        advanceTimeBy(500); runCurrent()
         assertTrue(vm.uiState.value.drafts.isEmpty())
-        assertTrue("vettä" in WordFormsParser.parse(repository.cards.value.last().card.wordForms).inflections)
+        assertNull(repository.cards.value.last().card.wordForms)
     }
 
     @Test fun `edit grid reads the same live settings and layout policy as usage in both orientations`() = runTest(dispatcher) {
@@ -255,7 +245,7 @@ class EditViewModelTest {
         vm.deleteLibraryImages(setOf("images/shared.jpg", "images/free.jpg")); runCurrent()
         assertTrue(deletedFiles.isEmpty())
         assertNotNull(vm.uiState.value.errorMessage)
-        vm.dropOnTrash(10, false); runCurrent()
+        vm.toggleDeleting(); vm.selectCard(10); vm.deleteSelected(); runCurrent()
         vm.deleteLibraryImages(setOf("images/shared.jpg")); runCurrent()
         assertTrue(deletedFiles.isEmpty())
         vm.newContent(false); vm.addImages(listOf("images/free.jpg"), newlyCreated = false)
@@ -280,17 +270,27 @@ class EditViewModelTest {
         assertFalse("images/retained.jpg" in deletedFiles)
     }
 
-    @Test fun `trash drop removes only dragged item with multilevel undo`() = runTest(dispatcher) {
+    @Test fun `delete mode excludes arranging and toggles only the chosen cards and folders`() = runTest(dispatcher) {
         start(); runCurrent()
+        vm.toggleArranging()
+        vm.toggleDeleting()
+        assertTrue(vm.uiState.value.deleting)
+        assertFalse(vm.uiState.value.arranging)
+        vm.toggleArranging()
+        assertFalse(vm.uiState.value.deleting)
+        vm.toggleDeleting()
+        vm.selectCard(10)
         vm.selectCard(11)
-        vm.dropOnTrash(10, false); runCurrent()
+        vm.selectCard(11)
+        vm.selectFolder(3)
+        vm.deleteSelected(); runCurrent()
+        assertFalse(vm.uiState.value.deleting)
         assertTrue(repository.cards.value.first { it.card.id == 10L }.card.isDeleted)
         assertFalse(repository.cards.value.first { it.card.id == 11L }.card.isDeleted)
-        vm.dropOnTrash(3, true); runCurrent()
-        assertEquals(2, vm.uiState.value.undoCount)
+        assertTrue(repository.folders.value.first { it.folder.id == 3L }.folder.isDeleted)
+        assertEquals(1, vm.uiState.value.undoCount)
         vm.undoDeletion(); runCurrent()
         assertFalse(repository.folders.value.first { it.folder.id == 3L }.folder.isDeleted)
-        vm.undoDeletion(); runCurrent()
         assertTrue(repository.cards.value.none { it.card.isDeleted })
         assertTrue(deletedFiles.isEmpty())
     }
@@ -451,6 +451,7 @@ class EditViewModelTest {
 
     @Test fun `backup restore clears old undo and returns to a usable root without ending session`() = runTest(dispatcher) {
         start(); runCurrent()
+        vm.toggleDeleting()
         vm.selectCard(10)
         vm.deleteSelected(); runCurrent()
         assertEquals(1, vm.uiState.value.undoCount)
@@ -648,11 +649,11 @@ class EditViewModelTest {
 
     @Test fun `soft deletion and multi step undo restore batches in reverse order`() = runTest(dispatcher) {
         start(); runCurrent()
-        vm.selectCard(10); vm.selectCard(11); vm.deleteSelected(); runCurrent()
+        vm.toggleDeleting(); vm.selectCard(10); vm.selectCard(11); vm.deleteSelected(); runCurrent()
         assertEquals(1, vm.uiState.value.undoCount)
         assertTrue(repository.cards.value.take(2).all { it.card.isDeleted })
         assertTrue(deletedFiles.isEmpty())
-        vm.selectFolder(3); vm.deleteSelected(); runCurrent()
+        vm.toggleDeleting(); vm.selectFolder(3); vm.deleteSelected(); runCurrent()
         assertEquals(2, vm.uiState.value.undoCount)
         vm.undoDeletion(); runCurrent()
         assertFalse(repository.folders.value.first { it.folder.id == 3L }.folder.isDeleted)
@@ -664,7 +665,7 @@ class EditViewModelTest {
 
     @Test fun `permanent cleanup only happens when exiting edit mode`() = runTest(dispatcher) {
         start(); runCurrent()
-        vm.selectCard(10); vm.deleteSelected(); runCurrent()
+        vm.toggleDeleting(); vm.selectCard(10); vm.deleteSelected(); runCurrent()
         assertEquals(0, repository.purges)
         var exited = false
         vm.exit { exited = true }; runCurrent()
@@ -698,7 +699,7 @@ class EditViewModelTest {
 
     @Test fun `failed undo retains snapshot and exit failure does not unlock usage`() = runTest(dispatcher) {
         start(); runCurrent()
-        vm.selectCard(10); vm.deleteSelected(); runCurrent()
+        vm.toggleDeleting(); vm.selectCard(10); vm.deleteSelected(); runCurrent()
         repository.restoreFails = true
         vm.undoDeletion(); runCurrent()
         assertEquals(1, vm.uiState.value.undoCount)
@@ -743,6 +744,47 @@ class EditViewModelTest {
         vm.saveEditor { vm.addRecording("audio/stopped.m4a", 3456) }; runCurrent()
         assertEquals("audio/stopped.m4a", repository.cards.value.last().card.audioPath)
         assertEquals(3456, repository.cards.value.last().card.audioEndMs)
+    }
+
+    @Test fun `card folder and scene borders survive creation background edits and reopening`() = runTest(dispatcher) {
+        start(); runCurrent()
+        val green = 0xFF2E7D32.toInt()
+        val yellow = 0xFFFFF3CD.toInt()
+        val white = 0xFFFFFFFF.toInt()
+
+        vm.newContent(false)
+        vm.updateDraft { it.withLabel("Reunakortti") }
+        vm.setBorder(green)
+        vm.setBackground(yellow)
+        vm.saveEditor(); runCurrent()
+        val cardId = repository.cards.value.last().card.id
+        vm.editCards(listOf(cardId)); runCurrent()
+        assertEquals(green, vm.uiState.value.drafts.single().card?.borderColor)
+        vm.setBackground(white)
+        vm.saveEditor(); runCurrent()
+        vm.editCards(listOf(cardId)); runCurrent()
+        assertEquals(green, vm.uiState.value.drafts.single().card?.borderColor)
+        vm.cancelEditor(); runCurrent()
+
+        listOf(false, true).forEach { scene ->
+            if (scene) {
+                vm.newVsdPage()
+                vm.setVsdBackground("icon:home", newlyCreated = false)
+            } else vm.newContent(true)
+            vm.updateDraft { it.withLabel(if (scene) "Reunatilannekuva" else "Reunakansio") }
+            vm.setBorder(green)
+            vm.setBackground(yellow)
+            vm.saveEditor(); runCurrent()
+            val saved = repository.folders.value.last().folder
+            assertEquals(if (scene) "VSD" else "GRID", saved.pageType)
+            vm.editFolder(saved.id); runCurrent()
+            assertEquals(green, vm.uiState.value.drafts.single().folder?.textColor)
+            vm.setBackground(white)
+            vm.saveEditor(); runCurrent()
+            vm.editFolder(saved.id); runCurrent()
+            assertEquals(green, vm.uiState.value.drafts.single().folder?.textColor)
+            vm.cancelEditor(); runCurrent()
+        }
     }
 
     @Test fun `unused rerecordings and removed imported images are cleaned on exit`() = runTest(dispatcher) {

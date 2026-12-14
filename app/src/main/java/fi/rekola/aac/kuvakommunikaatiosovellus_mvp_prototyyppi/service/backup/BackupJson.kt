@@ -4,6 +4,7 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.StarterVocabulary
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.BackupContents
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.CoreWordPolicy
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordFormsParser
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdGeometry
 import org.json.JSONArray
@@ -17,12 +18,17 @@ internal object BackupJson {
         values.forEach { (key, value) -> put(key, value ?: JSONObject.NULL) }
     }
 
-    fun encode(data: BackupContents): String = obj(
+    private const val LIBRARY_IMAGES = "library_images"
+    private const val PRACTICE_COUNTS = "syllable_practice_counts_json"
+    private val practiceKey = Regex("(card|folder|hotspot)_[0-9]+")
+
+    fun encode(data: BackupContents, libraryImages: Set<String>? = null): String = obj(
         "schema_version" to SCHEMA_VERSION,
         "kansio" to JSONArray(data.folders.map {
             obj("id" to it.id, "parent_id" to it.parentId, "title" to it.title,
                 "audio_path" to it.audioPath, "audio_start_ms" to it.audioStartMs, "audio_end_ms" to it.audioEndMs,
-                "bg_color" to it.bgColor, "text_color" to it.textColor, "page_type" to it.pageType,
+                "bg_color" to it.bgColor, "text_color" to it.textColor, "border_color" to it.textColor,
+                "page_type" to it.pageType,
                 "vsd_bg_path" to it.vsdBgPath, "sort_order" to it.sortOrder, "is_deleted" to false)
         }),
         "kuvakortti" to JSONArray(data.cards.map {
@@ -43,7 +49,20 @@ internal object BackupJson {
                 "show_outline" to it.showOutline, "scan_index" to it.scanIndex, "is_deleted" to false,
                 "word_forms" to it.wordForms)
         }),
-    ).toString()
+    ).apply {
+        if (libraryImages != null) put(LIBRARY_IMAGES, JSONArray(libraryImages.sorted()))
+    }.toString()
+
+    fun decodeLibraryImages(text: String): Set<String>? = parseObject(text).run {
+        if (!has(LIBRARY_IMAGES)) return null
+        val array = getJSONArray(LIBRARY_IMAGES)
+        buildSet {
+            for (index in 0 until array.length()) {
+                val path = array.get(index)
+                require(path is String && add(path)) { "Kuvakirjaston tiedostolista on virheellinen." }
+            }
+        }
+    }
 
     fun decode(text: String): BackupContents {
         val root = parseObject(text)
@@ -52,7 +71,8 @@ internal object BackupJson {
             root.rows("kansio") {
                 require(!bool("is_deleted"))
                 KansioEntity(long("id"), nullableLong("parent_id"), string("title"), nullableString("audio_path"),
-                    int("audio_start_ms"), int("audio_end_ms"), int("bg_color"), int("text_color"),
+                    int("audio_start_ms"), int("audio_end_ms"), int("bg_color"),
+                    if (has("border_color")) int("border_color") else int("text_color"),
                     string("page_type"), nullableString("vsd_bg_path"), int("sort_order"))
             },
             root.rows("kuvakortti") {
@@ -104,7 +124,9 @@ internal object BackupJson {
             trim(it.audioStartMs, it.audioEndMs)
             WordFormsParser.parse(it.wordForms)
         }
+        require(data.cards.count { it.isCoreWord } <= CoreWordPolicy.LIMIT) { CoreWordPolicy.LIMIT_MESSAGE }
         data.images.forEach {
+            require((it.folderId == null) != (it.cardId == null)) { "Kuvalla pitää olla yksi omistaja." }
             require((it.folderId == null || it.folderId in folders) && (it.cardId == null || it.cardId in cards))
             require(it.scale.isFinite() && it.scale > 0 && it.offsetX.isFinite() && it.offsetY.isFinite())
             require(it.imagePath.isNotBlank() && it.imagePath != "icon:")
@@ -120,7 +142,7 @@ internal object BackupJson {
         return data.copy(folders = data.parentFirstFolders())
     }
 
-    fun encodeSettings(s: AppSettings): String = obj(
+    fun encodeSettings(s: AppSettings, practiceCounts: String? = null): String = obj(
         "portraitColumns" to s.portraitColumns, "landscapeColumns" to s.landscapeColumns,
         "shortenLongTileLabels" to s.shortenLongTileLabels,
         "showMessageBar" to s.showMessageBar, "showMessageBarArrows" to s.showMessageBarArrows,
@@ -137,7 +159,19 @@ internal object BackupJson {
         "scanIntervalMs" to s.scanIntervalMs,
         "scanMethod" to s.scanMethod.name, "scanIncludeNavigation" to s.scanIncludeNavigation,
         "scanShowManualControls" to s.scanShowManualControls,
-    ).toString()
+    ).apply {
+        if (practiceCounts != null) put(PRACTICE_COUNTS, validatedPracticeCounts(parseObject(practiceCounts)))
+    }.toString()
+
+    fun decodePracticeCounts(text: String): String = parseObject(text).run {
+        if (!has(PRACTICE_COUNTS)) "{}" else validatedPracticeCounts(getJSONObject(PRACTICE_COUNTS)).toString()
+    }
+
+    private fun validatedPracticeCounts(counts: JSONObject): JSONObject = counts.apply {
+        keys().forEach { key ->
+            require(practiceKey.matches(key) && long(key) in 0L..3L) { "Harjoittelulaskuri on virheellinen." }
+        }
+    }
 
     fun decodeSettings(text: String): AppSettings = parseObject(text).run {
         AppSettings(
@@ -154,7 +188,8 @@ internal object BackupJson {
             editProtectionType = enumValueOf(string("editProtectionType")), editPinCode = string("editPinCode"),
             keepScreenOnMode = enumValueOf(string("keepScreenOnMode")), keepScreenOnMinutes = int("keepScreenOnMinutes"),
             keepScreenOnUntilHour = int("keepScreenOnUntilHour"), keepScreenOnUntilMinute = int("keepScreenOnUntilMinute"),
-            scanModeEnabled = bool("scanModeEnabled"), scanIntervalMs = long("scanIntervalMs"),
+            scanModeEnabled = if (has("scanModeEnabled")) bool("scanModeEnabled") else AppSettings().scanModeEnabled,
+            scanIntervalMs = if (has("scanIntervalMs")) long("scanIntervalMs") else AppSettings().scanIntervalMs,
             scanMethod = if (has("scanMethod")) enumValueOf(string("scanMethod")) else ScanMethod.AUTOMATIC,
             scanIncludeNavigation = if (has("scanIncludeNavigation")) bool("scanIncludeNavigation") else true,
             scanShowManualControls = if (has("scanShowManualControls")) bool("scanShowManualControls") else true,
@@ -162,7 +197,11 @@ internal object BackupJson {
             require(it.portraitColumns in 1..5 && it.landscapeColumns in 2..8 &&
                 it.minPressDurationMs in 0..1500 && it.doubleTapBlockMs in 0..4000 &&
                 it.globalSpeechRate in 0.5f..2f && it.globalSpeechPitch in 0.5f..2f &&
-                it.editPinCode.length == 4) { "Varmuuskopion asetukset ovat virheelliset." }
+                it.globalAudioVolume in 0f..1f && it.editPinCode.matches(Regex("[0-9]{4}")) &&
+                it.keepScreenOnMinutes in 1..1440 && it.keepScreenOnUntilHour in 0..23 &&
+                it.keepScreenOnUntilMinute in 0..59 && it.scanIntervalMs in 1000..5000) {
+                "Varmuuskopion asetukset ovat virheelliset."
+            }
         }
     }
 

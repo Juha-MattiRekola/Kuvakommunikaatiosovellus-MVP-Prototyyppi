@@ -131,9 +131,10 @@ class EditScreenTest {
         assertEquals("Toinen muutos", runBlocking { repository.observeCard(second).first()!!.card.label })
     }
 
-    @Test fun longPressDeletesAndUndoRestoresBeforeExit() {
-        compose.onNodeWithContentDescription("Kuvakortti: Testikortti").performTouchInput { longClick() }
-        compose.onNodeWithText("Poista valitut").assertIsEnabled().performClick()
+    @Test fun deleteModeSelectsWithOneTapAndUndoRestoresBeforeExit() {
+        compose.onNodeWithText("Poista", substring = false).performClick()
+        compose.onNodeWithContentDescription("Kuvakortti: Testikortti").performTouchInput { click() }
+        compose.onNodeWithText("Poista valitut (1)").assertIsEnabled().performClick()
         compose.waitUntil { edit.uiState.value.undoCount == 1 }
         assertNull(runBlocking { repository.observeCard(cardId).first() })
         compose.onNodeWithText("Kumoa (1)").performClick()
@@ -144,19 +145,12 @@ class EditScreenTest {
         assertFalse(edit.uiState.value.sessionUnlocked)
     }
 
-    @Test fun draggingToTrashSoftDeletesAndUndoRestores() {
-        compose.mainClock.autoAdvance = false
+    @Test fun longPressEntersEditSelectionWithoutDeleting() {
         val tile = compose.onNodeWithContentDescription("Kuvakortti: Testikortti")
-        val origin = tile.fetchSemanticsNode().boundsInRoot.topLeft
-        tile.performTouchInput { down(center) }
-        compose.mainClock.advanceTimeBy(700)
-        val target = compose.onNodeWithContentDescription("Roskakori").fetchSemanticsNode().boundsInRoot.center
-        tile.performTouchInput { moveTo(target - origin); up() }
-        compose.mainClock.autoAdvance = true
-        compose.waitUntil { edit.uiState.value.undoCount == 1 }
-        assertNull(runBlocking { repository.observeCard(cardId).first() })
-        compose.onNodeWithText("Kumoa (1)").performClick()
-        compose.waitUntil { edit.uiState.value.undoCount == 0 }
+        tile.performTouchInput { longClick() }
+        compose.waitUntil { edit.uiState.value.selectionMode }
+        compose.onNodeWithContentDescription("Roskakori").assertDoesNotExist()
+        assertEquals(0, edit.uiState.value.undoCount)
         assertNotNull(runBlocking { repository.observeCard(cardId).first() })
     }
 

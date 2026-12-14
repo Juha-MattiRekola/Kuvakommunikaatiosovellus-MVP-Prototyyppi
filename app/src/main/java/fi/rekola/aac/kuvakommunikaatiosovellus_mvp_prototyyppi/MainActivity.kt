@@ -44,7 +44,9 @@ class MainActivity : ComponentActivity() {
             initializer {
                 EditViewModel(container.repository, { container.purgeDeletedMedia() },
                     { paths -> withContext(Dispatchers.IO) { container.mediaStorageManager.deleteFiles(paths) } },
-                    listLibraryImages = { withContext(Dispatchers.IO) { container.mediaStorageManager.listImages() } },
+                    listLibraryImages = { withContext(Dispatchers.IO) {
+                        container.mediaStorageManager.listImages() - container.settingsDataStore.hiddenLibraryImages()
+                    } },
                     deleteLibraryFiles = { paths ->
                         withContext(Dispatchers.IO) { container.mediaStorageManager.deleteLibraryImages(paths) }
                     })

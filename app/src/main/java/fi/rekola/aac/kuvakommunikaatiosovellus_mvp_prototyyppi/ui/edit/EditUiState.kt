@@ -16,8 +16,6 @@ data class ContentDraft(
     val selectedImageIndex: Int = 0,
     val hotspots: List<VsdHotspotEntity> = emptyList(),
     val hotspotUndo: List<List<VsdHotspotEntity>> = emptyList(),
-    val hasUserManuallyEditedInflections: Boolean = false,
-    val manuallyEditedHotspotInflections: Set<Long> = emptySet(),
 ) {
     init { require((card == null) != (folder == null)) }
     val label: String get() = card?.label ?: checkNotNull(folder).title
@@ -47,6 +45,7 @@ data class EditUiState(
     val selectedFolders: Set<Long> = emptySet(),
     val selectedCards: Set<Long> = emptySet(),
     val selectionMode: Boolean = false,
+    val deleting: Boolean = false,
     val arranging: Boolean = false,
     val libraryImages: List<String> = emptyList(),
     val imageReferences: List<ImageReference> = emptyList(),

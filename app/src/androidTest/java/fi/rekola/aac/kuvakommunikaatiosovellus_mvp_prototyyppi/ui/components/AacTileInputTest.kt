@@ -27,9 +27,6 @@ class AacTileInputTest {
     private var activations = 0
     private var edits = 0
     private var selections = 0
-    private var dragStarts = 0
-    private var dragEnds = 0
-    private var dragPosition = Offset.Zero
     private lateinit var guard: TouchInputGuard
 
     @Test fun heldCardActivatesBeforeLiftAndOnlyOnce() {
@@ -139,16 +136,11 @@ class AacTileInputTest {
         }
     }
 
-    @Test fun editLongHoldCanDragOutsideTileWithoutTapOrDoubleTap() {
-        showTile(0, edit = true, drag = true)
-        tile().performTouchInput { down(center) }
-        compose.mainClock.advanceTimeBy(700)
-        compose.runOnIdle { assertEquals(1, dragStarts) }
-        tile().performTouchInput { moveTo(Offset(center.x, height + 60f)); up() }
+    @Test fun deleteModeSingleTapDoesNotWaitForDoubleTapOrOpenEditor() {
+        showTile(0, edit = true, deleting = true)
+        tile().performTouchInput { click() }
         compose.runOnIdle {
-            assertEquals(1, dragEnds)
-            assertTrue(dragPosition.y > 240)
-            assertEquals(0, activations)
+            assertEquals(1, activations)
             assertEquals(0, edits)
             assertEquals(0, selections)
         }
@@ -156,7 +148,7 @@ class AacTileInputTest {
 
     private fun tile() = compose.onNodeWithTag("tile")
 
-    private fun showTile(minMs: Long, folder: Boolean = false, edit: Boolean = false, drag: Boolean = false) {
+    private fun showTile(minMs: Long, folder: Boolean = false, edit: Boolean = false, deleting: Boolean = false) {
         guard = TouchInputGuard { compose.mainClock.currentTime }
         val activation = AacActivation(
             begin = { guard.onPress(it, InputPolicy(minMs, 0)) },
@@ -179,8 +171,7 @@ class AacTileInputTest {
             MaterialTheme {
                 Column(Modifier.size(280.dp, 400.dp).verticalScroll(rememberScrollState())) {
                     val modifier = Modifier.size(240.dp).testTag("tile")
-                    val editActions = if (edit) TileEditActions({ edits++ }, { selections++ },
-                        drag = if (drag) TileDragActions({ dragStarts++ }, { dragPosition = it }, { dragEnds++ }, {}) else null) else null
+                    val editActions = if (edit) TileEditActions({ edits++ }, { selections++ }, deleting = deleting) else null
                     if (folder) FolderTile(
                         FolderWithImages(StarterVocabulary.folders.first(), emptyList()),
                         activation, minMs, modifier, editActions,

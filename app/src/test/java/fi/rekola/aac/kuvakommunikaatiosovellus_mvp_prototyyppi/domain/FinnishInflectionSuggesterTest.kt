@@ -34,7 +34,12 @@ class FinnishInflectionSuggesterTest {
             "auttaa" to "autan", "pitää" to "pidän", "tykätä" to "tykkään",
             "sattua" to "sattuu", "tarvita" to "tarvitsen", "voida" to "voin", "saada" to "saan",
             "tehdä" to "teen", "nähdä" to "näen", "sanoa" to "sanon", "tietää" to "tiedän",
-            "Ajatella" to "ajattelen",
+            "Ajatella" to "ajattelen", "puhua" to "puhun", "kävellä" to "kävelen",
+            "juosta" to "juoksen", "istua" to "istun", "seisoa" to "seison", "odottaa" to "odotan",
+            "etsiä" to "etsin", "löytää" to "löydän", "avata" to "avaan", "sulkea" to "suljen",
+            "pestä" to "pesen", "pukea" to "puen", "riisua" to "riisun", "palata" to "palaan",
+            "purra" to "puren", "panna" to "panen", "oppia" to "opin", "kaatua" to "kaadun",
+            "pysyä" to "pysyn",
         ).forEach { (word, expected) ->
             val forms = FinnishInflectionSuggester.suggest(word)
             assertTrue("$word: $forms", expected in forms)
@@ -49,10 +54,54 @@ class FinnishInflectionSuggesterTest {
 
     @Test
     fun regularNounFallbackRespectsVowelHarmony() {
-        assertEquals(listOf("omenan", "omenaa", "omenalle", "omenaan"), FinnishInflectionSuggester.suggest("Omena"))
-        assertEquals(listOf("kynän", "kynää", "kynälle", "kynään"), FinnishInflectionSuggester.suggest("Kynä"))
-        assertEquals(listOf("kameran", "kameraa", "kameralle", "kameraan"), FinnishInflectionSuggester.suggest("kamera"))
-        assertEquals(listOf("hymyn", "hymyä", "hymylle", "hymyyn"), FinnishInflectionSuggester.suggest("hymy"))
+        assertEquals(listOf("omenan", "omenaa", "omenassa", "omenasta", "omenaan", "omenalla", "omenalta", "omenalle"),
+            FinnishInflectionSuggester.suggest("Omena"))
+        assertEquals(listOf("kynän", "kynää", "kynässä", "kynästä", "kynään", "kynällä", "kynältä", "kynälle"),
+            FinnishInflectionSuggester.suggest("Kynä"))
+        assertEquals(listOf("kameran", "kameraa", "kamerassa", "kamerasta", "kameraan", "kameralla", "kameralta", "kameralle"),
+            FinnishInflectionSuggester.suggest("kamera"))
+        assertEquals(listOf("hymyn", "hymyä", "hymyssä", "hymystä", "hymyyn", "hymyllä", "hymyltä", "hymylle"),
+            FinnishInflectionSuggester.suggest("hymy"))
+    }
+
+    @Test
+    fun vowelClusterNominalsUseThePartitiveTaEndingWithVowelHarmony() {
+        mapOf(
+            "kuutio" to listOf("kuution", "kuutiota", "kuutiossa", "kuutiosta", "kuutioon", "kuutiolla", "kuutiolta", "kuutiolle"),
+            "keittiö" to listOf("keittiön", "keittiötä", "keittiössä", "keittiöstä", "keittiöön", "keittiöllä", "keittiöltä", "keittiölle"),
+            "radio" to listOf("radion", "radiota", "radiossa", "radiosta", "radioon", "radiolla", "radiolta", "radiolle"),
+        ).forEach { (word, expected) ->
+            assertEquals(word, expected, FinnishInflectionSuggester.suggest(word))
+        }
+        assertFalse("kuutioa" in FinnishInflectionSuggester.suggest("kuutio"))
+        mapOf(
+            "korkea" to "korkeata", "pimeä" to "pimeätä", "aavia" to "aaviata",
+            "ääviä" to "ääviätä", "mupua" to "mupuata", "möpyä" to "möpyätä",
+        ).forEach { (word, partitive) -> assertEquals(word, partitive, FinnishInflectionSuggester.suggest(word)[1]) }
+    }
+
+    @Test
+    fun commonNounsUseTheCorrectStrongAndWeakStemsInLocalCases() {
+        mapOf(
+            "koti" to listOf("kodin", "kotia", "kodissa", "kodista", "kotiin", "kodilla", "kodilta", "kodille"),
+            "vesi" to listOf("veden", "vettä", "vedessä", "vedestä", "veteen", "vedellä", "vedeltä", "vedelle"),
+            "käsi" to listOf("käden", "kättä", "kädessä", "kädestä", "käteen", "kädellä", "kädeltä", "kädelle"),
+            "sänky" to listOf("sängyn", "sänkyä", "sängyssä", "sängystä", "sänkyyn", "sängyllä", "sängyltä", "sängylle"),
+        ).forEach { (word, expected) ->
+            assertEquals(word, expected, FinnishInflectionSuggester.suggest(word).take(8))
+        }
+    }
+
+    @Test
+    fun commonVerbsIncludeAllSixPersonsInAllFourIndicativeTenses() {
+        val forms = FinnishInflectionSuggester.suggest("Syödä")
+        assertTrue(forms.containsAll(listOf(
+            "syön", "syöt", "syö", "syömme", "syötte", "syövät",
+            "söin", "söit", "söi", "söimme", "söitte", "söivät",
+            "olen syönyt", "olet syönyt", "on syönyt", "olemme syöneet", "olette syöneet", "ovat syöneet",
+            "olin syönyt", "olit syönyt", "oli syönyt", "olimme syöneet", "olitte syöneet", "olivat syöneet",
+        )))
+        assertTrue(FinnishInflectionSuggester.suggest("nukkua").containsAll(listOf("nukuin", "nukkui", "nukkuivat")))
     }
 
     @Test
@@ -114,13 +163,16 @@ class FinnishInflectionSuggesterTest {
             "mepi" to listOf("mepin", "mepiä", "mepille", "mepiin"),
             "möpö" to listOf("möpön", "möpöä", "möpölle", "möpöön"),
             "moppa" to listOf("mopan", "moppaa", "mopalle", "moppaan"),
-        ).forEach { (word, expected) -> assertEquals(word, expected, FinnishInflectionSuggester.suggest(word)) }
+        ).forEach { (word, expected) ->
+            val forms = FinnishInflectionSuggester.suggest(word)
+            assertEquals(word, 8, forms.size)
+            assertTrue("$word: $forms", forms.containsAll(expected))
+        }
     }
 
     @Test fun unknownInfinitivesUsePersonalFormsInsteadOfNounSuffixes() {
         mapOf(
-            "mupua" to listOf("mupun", "muput", "mupuu", "mupumme", "muputte", "mupuvat"),
-            "möpyä" to listOf("möpyn", "möpyt", "möpyy", "möpymme", "möpytte", "möpyvät"),
+            "muaa" to listOf("muan", "muat", "muaa", "muamme", "muatte", "muavat"),
             "mupata" to listOf("mupaan", "mupaat", "mupaa", "mupaamme", "mupaatte", "mupaavat"),
             "möpätä" to listOf("möpään", "möpäät", "möpää", "möpäämme", "möpäätte", "möpäävät"),
         ).forEach { (word, expected) -> assertEquals(word, expected, FinnishInflectionSuggester.suggest(word)) }

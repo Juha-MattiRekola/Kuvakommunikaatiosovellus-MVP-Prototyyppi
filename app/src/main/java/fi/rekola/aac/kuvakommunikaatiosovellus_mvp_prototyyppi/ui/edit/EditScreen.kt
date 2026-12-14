@@ -28,7 +28,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -61,36 +60,14 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
     var reorderPosition by remember { mutableStateOf(Offset.Zero) }
     var reorderOffset by remember { mutableStateOf(Offset.Zero) }
     var reorderTarget by remember { mutableStateOf<ReorderHit?>(null) }
-    var orderedSelection by remember(state.currentFolderId) { mutableStateOf<Pair<Long, Boolean>?>(null) }
-    var dragged by remember { mutableStateOf<Pair<Long, Boolean>?>(null) }
-    var dragPosition by remember { mutableStateOf(Offset.Zero) }
-    var dragStart by remember { mutableStateOf(Offset.Zero) }
-    var trashBounds by remember { mutableStateOf<Rect?>(null) }
-    val touchSlop = LocalViewConfiguration.current.touchSlop
-    val overTrash = dragged != null && (dragPosition - dragStart).getDistance() > touchSlop &&
-        trashBounds?.contains(dragPosition) == true
-    fun dragActions(id: Long, folder: Boolean, origin: Offset) = TileDragActions(
-        start = { if (!state.busy) {
-            dragged = id to folder; dragPosition = origin + it; dragStart = dragPosition
-        } },
-        move = { dragPosition = origin + it },
-        end = {
-            if (dragged != null) {
-                if ((dragPosition - dragStart).getDistance() > touchSlop &&
-                    trashBounds?.contains(dragPosition) == true) vm.dropOnTrash(id, folder)
-                else if (folder) vm.selectFolder(id) else vm.selectCard(id)
-            }
-            dragged = null
-        },
-        cancel = { dragged = null },
-    )
+    var orderedSelection by remember(state.currentFolderId, state.arranging) { mutableStateOf<Pair<Long, Boolean>?>(null) }
     var x by rememberSaveable { mutableFloatStateOf(0f) }
     var y by rememberSaveable { mutableFloatStateOf(0f) }
     BackHandler {
         if (add) add = false
         else if (library) library = false
         else if (state.arranging) vm.toggleArranging()
-        else if (state.selectionMode) vm.clearSelection()
+        else if (state.selectionMode || state.deleting) vm.clearSelection()
         else if (state.canGoBack) vm.goBack()
         else vm.exit(onExit)
     }
@@ -103,7 +80,7 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
     CompositionLocalProvider(LocalViewConfiguration provides editConfiguration) {
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         Text("Muokkaustila", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleMedium)
-        FlowRow(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        FlowRow(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             EditButton("Poistu muokkaustilasta", Icons.Default.Lock, !state.busy) { vm.exit(onExit) }
             EditButton("Kumoa (${state.undoCount})", Icons.AutoMirrored.Filled.Undo,
@@ -111,17 +88,20 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
             EditButton("Asetukset", Icons.Default.Settings, !state.busy, onClick = onSettings)
             EditButton(if (state.arranging) "Valmis järjestely" else "Järjestä", Icons.Default.SwapVert,
                 !state.busy, onClick = vm::toggleArranging)
-            if (state.coreWords.isNotEmpty()) FilledTonalIconButton({ corePicker = true },
+            EditButton(if (state.deleting) "Lopeta poistotila" else "Poista", Icons.Default.Delete,
+                !state.busy, onClick = vm::toggleDeleting)
+            if (state.coreWords.isNotEmpty() && !state.deleting && !state.arranging) FilledTonalIconButton({ corePicker = true },
                 Modifier.size(56.dp), enabled = !state.busy) { Icon(Icons.Default.Star, "Muokkaa ydinsanoja") }
         }
         Text(state.currentFolder?.folder?.title ?: "Ladataan kansiota", Modifier.padding(12.dp),
             style = MaterialTheme.typography.titleLarge)
-        if (state.currentFolder?.folder?.pageType == "VSD") EditButton(
+        if (!state.deleting && !state.arranging && state.currentFolder?.folder?.pageType == "VSD") EditButton(
             "Muokkaa tilannekuvaa ja alueita", Icons.Default.Edit, !state.busy,
             Modifier.fillMaxWidth().padding(horizontal = 12.dp),
         ) { vm.editFolder(state.currentFolderId) }
         Text(if (state.arranging) "Raahaa kahvasta tai pidä kohdetta hetki paikallaan. Voit myös valita kohteen ja käyttää alareunan nuolia. Kansiot ja kortit pysyvät omissa ryhmissään."
-            else "Avaa kansio painamalla. Muokkaa tuplapainalluksella. Valitse pitkällä painalluksella tai raahaa roskakoriin.",
+            else if (state.deleting) "Valitse poistettavat kohteet napauttamalla."
+            else "Avaa kansio painamalla. Muokkaa tuplapainalluksella. Valitse muokattavat kortit pitkällä painalluksella.",
             Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
         state.errorMessage?.let { message ->
             Text(message, Modifier.padding(12.dp).semantics { liveRegion = LiveRegionMode.Polite },
@@ -183,36 +163,34 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
             val content: LazyGridScope.() -> Unit = {
                 items(state.folders, key = { row -> "folder:${row.folder.id}" }) { folder ->
                     val id = folder.folder.id
-                    var origin by remember { mutableStateOf(Offset.Zero) }
                     ReorderTile(state.arranging, orderedSelection == (id to true),
                         reorder?.let { it.id == id && it.folder } == true,
                         reorderTarget?.let { it.id == id && it.folder } == true, folder.folder.title,
                         { orderedSelection = id to true },
-                        layout.tileModifier().onGloballyPositioned { origin = it.positionInRoot() }) {
+                        layout.tileModifier()) {
                         FolderTile(folder, editActivation(vm) {
                             if (state.arranging) orderedSelection = id to true
-                            else if (state.selectionMode) vm.selectFolder(id) else vm.openFolder(id)
+                            else if (state.selectionMode || state.deleting) vm.selectFolder(id) else vm.openFolder(id)
                         }, 0, Modifier.fillMaxSize(),
                             if (state.arranging) null else TileEditActions({ vm.editFolder(id) }, { vm.selectFolder(id) },
-                                id in state.selectedFolders || dragged == (id to true),
-                                dragActions(id, true, origin)), shortenLabel = state.settings.shortenLongTileLabels)
+                                id in state.selectedFolders, deleting = state.deleting),
+                            shortenLabel = state.settings.shortenLongTileLabels)
                     }
                 }
                 items(cards, key = { row -> "card:${row.card.id}" }) { card ->
                     val id = card.card.id
-                    var origin by remember { mutableStateOf(Offset.Zero) }
                     ReorderTile(state.arranging, orderedSelection == (id to false),
                         reorder?.let { it.id == id && !it.folder } == true,
                         reorderTarget?.let { it.id == id && !it.folder } == true, card.card.label,
                         { orderedSelection = id to false },
-                        layout.tileModifier().onGloballyPositioned { origin = it.positionInRoot() }) {
+                        layout.tileModifier()) {
                         PictureCardTile(card, editActivation(vm) {
                             if (state.arranging) orderedSelection = id to false
-                            else if (state.selectionMode) vm.selectCard(id)
+                            else if (state.selectionMode || state.deleting) vm.selectCard(id)
                         }, 0, Modifier.fillMaxSize(),
                             editActions = if (state.arranging) null else TileEditActions({ vm.editCards(listOf(id)) }, { vm.selectCard(id) },
-                                id in state.selectedCards || dragged == (id to false),
-                                dragActions(id, false, origin)), shortenLabel = state.settings.shortenLongTileLabels)
+                                id in state.selectedCards, deleting = state.deleting),
+                            shortenLabel = state.settings.shortenLongTileLabels)
                     }
                 }
             }
@@ -276,7 +254,7 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
                 }
             }
             if (state.loading || state.busy) CircularProgressIndicator(Modifier.align(Alignment.Center))
-            if (dragged == null && !state.arranging) FloatingActionButton(
+            if (!state.deleting && !state.arranging) FloatingActionButton(
                 onClick = { if (!state.busy && !state.loading) add = true },
                 modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)
                     .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
@@ -301,23 +279,9 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
                             }
                         }
                     },
-            ) { Icon(Icons.Default.Add, "Lisää sisältöä") }
-            if (dragged == null && !state.arranging && state.canGoBack) FloatingActionButton(vm::goBack, Modifier.align(Alignment.BottomEnd).padding(12.dp)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Takaisin edelliseen kansioon", Modifier.size(32.dp))
-            }
-            if (dragged != null) Surface(
-                color = if (overTrash) Color(0xFF8B0000) else Color(0xFFFFDAD6),
-                contentColor = if (overTrash) Color.White else Color(0xFF410002),
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(min = 88.dp)
-                    .onGloballyPositioned { trashBounds = it.boundsInRoot() }
-                    .semantics { liveRegion = LiveRegionMode.Polite; contentDescription = "Roskakori" },
-            ) {
-                Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center) {
-                    Icon(Icons.Default.Delete, null, Modifier.size(40.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Text(if (overTrash) "Nosta sormi ja poista. Voit kumota poiston." else "Raahaa tähän ja poista.")
-                }
+            ) { Icon(Icons.Default.Add, "Lisää sisältöä", Modifier.size(EditCornerIconSize)) }
+            if (!state.deleting && !state.arranging && state.canGoBack) FloatingActionButton(vm::goBack, Modifier.align(Alignment.BottomEnd).padding(12.dp)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Takaisin edelliseen kansioon", Modifier.size(EditCornerIconSize))
             }
             if (move) AlertDialog(onDismissRequest = { move = false }, title = { Text("Siirrä lisää-painiketta") },
                 text = {
@@ -345,11 +309,23 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
                 }
             }
         }
-        if (!state.arranging && state.selectionMode && dragged == null) Surface(tonalElevation = 4.dp) {
+        if (state.deleting) Surface(tonalElevation = 4.dp) {
+            val count = state.selectedCards.size + state.selectedFolders.size
+            FlowRow(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(onClick = vm::deleteSelected, enabled = !state.busy && count > 0,
+                    modifier = Modifier.heightIn(min = 56.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8B0000), contentColor = Color.White)) {
+                    Icon(Icons.Default.Delete, null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Poista valitut ($count)", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
+                EditButton("Peruuta", Icons.Default.Close, !state.busy, onClick = vm::clearSelection)
+            }
+        }
+        if (state.selectionMode) Surface(tonalElevation = 4.dp) {
             FlowRow(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                EditButton("Poista valitut", Icons.Default.Delete,
-                    !state.busy && (state.selectedCards.isNotEmpty() || state.selectedFolders.isNotEmpty()), onClick = vm::deleteSelected)
                 if (state.selectedCards.size >= 2) EditButton("Muokkaa valittuja", Icons.Default.Edit, !state.busy) {
                     vm.editCards(state.cards.filter { it.card.id in state.selectedCards }.map { it.card.id })
                 }
@@ -421,6 +397,8 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
     }
 }
 
+private val EditCornerIconSize = 32.dp
+
 @Composable
 private fun OrderButtons(index: Int, count: Int, enabled: Boolean, move: (Int) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -438,11 +416,15 @@ private fun EditNavigationRail(state: EditUiState, vm: EditViewModel) {
     Surface(tonalElevation = 2.dp) {
         Column(Modifier.width(AacNavigationRailWidth).fillMaxHeight().verticalScroll(rememberScrollState()).padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            EditButton("Koti", Icons.Default.Home, !state.busy, Modifier.fillMaxWidth(), vm::goHome)
+            EditButton("Koti", Icons.Default.Home, !state.busy && !state.deleting, Modifier.fillMaxWidth(), vm::goHome)
             Text("Ydinsanat", style = MaterialTheme.typography.labelLarge)
             state.coreWords.take(6).forEach { card ->
-                PictureCardTile(card, editActivation(vm) { vm.editCards(listOf(card.card.id)) }, 0,
-                    Modifier.fillMaxWidth().height(96.dp), compact = true)
+                val id = card.card.id
+                PictureCardTile(card, editActivation(vm) {
+                    if (state.deleting) vm.selectCard(id) else if (!state.arranging) vm.editCards(listOf(id))
+                }, 0, Modifier.fillMaxWidth().height(96.dp), compact = true,
+                    editActions = if (state.deleting) TileEditActions({}, { vm.selectCard(id) },
+                        id in state.selectedCards, deleting = true) else null)
             }
         }
     }
