@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LinearProgressIndicator
@@ -38,6 +39,7 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.isOutOfBounds
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -122,6 +124,7 @@ fun FolderTile(
     modifier: Modifier = Modifier,
     editActions: TileEditActions? = null,
     imageModifier: Modifier = Modifier,
+    shortenLabel: Boolean = false,
 ) {
     val vsd = folder.folder.pageType == "VSD"
     AacTile(
@@ -135,6 +138,7 @@ fun FolderTile(
         imageModifier = imageModifier,
         sceneFrame = vsd,
         imageContentScale = if (folder.usesVsdCover) ContentScale.Crop else ContentScale.Fit,
+        shortenLabel = shortenLabel,
     )
 }
 
@@ -149,6 +153,7 @@ fun PictureCardTile(
     editActions: TileEditActions? = null,
     imageModifier: Modifier = Modifier,
     scanningSymbol: Boolean = false,
+    shortenLabel: Boolean = false,
 ) = AacTile(
     label = card.card.label, description = "Kuvakortti", images = card.images,
     background = Color(card.card.bgColor).copy(alpha = 1f),
@@ -159,6 +164,7 @@ fun PictureCardTile(
     editActions = editActions,
     imageModifier = imageModifier,
     scanningSymbol = scanningSymbol,
+    shortenLabel = shortenLabel,
 )
 
 @Composable
@@ -180,6 +186,7 @@ private fun AacTile(
     sceneFrame: Boolean = false,
     scanningSymbol: Boolean = false,
     imageContentScale: ContentScale = ContentScale.Fit,
+    shortenLabel: Boolean = false,
 ) {
     var pressed by remember { mutableStateOf(false) }
     val progress = remember { Animatable(0f) }
@@ -237,6 +244,7 @@ private fun AacTile(
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             if (dragging) {
                                 val pointer = event.changes.first()
+                                event.changes.forEach { it.consume() }
                                 if (event.changes.count { it.pressed } > 1) {
                                     dragging = false
                                     currentEdit?.drag?.cancel?.invoke()
@@ -306,7 +314,7 @@ private fun AacTile(
             if (pressed || editActions?.selected == true) foreground else contrastingColor(background, border),
         ),
     ) {
-      Box(
+      BoxWithConstraints(
           if (sceneFrame) Modifier.fillMaxSize().drawBehind {
               // Katkoviivainen kuvakehys erottaa tilannekuvasivun tavallisesta kansiosta.
               val inset = 5.dp.toPx()
@@ -327,13 +335,17 @@ private fun AacTile(
             if (showImage && scanningSymbol) {
                 AacImage(images, Modifier.requiredSize(36.dp), foreground)
                 Spacer(Modifier.height(4.dp))
-            } else if (showImage) BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            } else if (showImage) BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().testTag("tile-image"),
+                contentAlignment = Alignment.Center) {
                 AacImage(images, Modifier.size(minOf(maxWidth, maxHeight)).then(imageModifier), foreground,
                     contentScale = imageContentScale)
             }
-            Text(label, style = if (scanningSymbol) MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 14.sp)
+            Text(label, modifier = if (showImage && !scanningSymbol)
+                Modifier.weight(if (shortenLabel) .3f else 1f, fill = false) else Modifier,
+                style = if (scanningSymbol) MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 14.sp)
                 else if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
-                textAlign = TextAlign.Center, softWrap = true, maxLines = if (scanningSymbol) 2 else if (compact) 4 else 3,
+                textAlign = TextAlign.Center, softWrap = !shortenLabel,
+                maxLines = if (shortenLabel) 1 else if (scanningSymbol) 2 else if (compact) 4 else 3,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             if (minPressDurationMs > 0 && editActions == null) {
                 LinearProgressIndicator(
@@ -345,6 +357,7 @@ private fun AacTile(
                 )
             }
         }
+        val showSceneLabel = !shortenLabel && maxWidth >= 140.dp
         if (sceneFrame) Row(
             Modifier.align(Alignment.TopStart).padding(8.dp)
                 .background(foreground, RoundedCornerShape(6.dp))
@@ -353,8 +366,12 @@ private fun AacTile(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Icon(Icons.Default.PhotoCamera, null, Modifier.size(16.dp), tint = background)
-            Text("Tilannekuva", color = background, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            if (showSceneLabel) Text("Tilannekuva", color = background,
+                style = MaterialTheme.typography.labelSmall, maxLines = 1)
         }
+        if (editActions?.selected == true) Icon(Icons.Default.CheckCircle, null,
+            Modifier.align(Alignment.TopEnd).padding(4.dp).size(20.dp)
+                .background(background, RoundedCornerShape(10.dp)), tint = foreground)
       }
     }
 }

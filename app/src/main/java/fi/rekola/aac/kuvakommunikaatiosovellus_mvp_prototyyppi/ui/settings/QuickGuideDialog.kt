@@ -1,144 +1,209 @@
 package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.settings
 
 import android.provider.Settings
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
+private val guideBlue = Color(0xFF0D2B52)
+private val guideOrange = Color(0xFFFF9500)
+
 @Composable
 fun QuickGuideDialog(onDismiss: () -> Unit) {
-    val context = LocalContext.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     var settingsError by remember { mutableStateOf<String?>(null) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            modifier = Modifier.padding(16.dp).widthIn(max = 640.dp).fillMaxWidth().fillMaxHeight(0.92f),
-            shape = MaterialTheme.shapes.large,
-        ) {
+        Surface(Modifier.safeDrawingPadding().padding(12.dp).widthIn(max = 640.dp)
+            .fillMaxWidth().fillMaxHeight(.95f), shape = MaterialTheme.shapes.large) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Symbon pikaohje", style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.semantics { heading() })
-                Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                    Text("Sulje ohje")
-                }
-                HorizontalDivider()
-                Column(
-                    Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    GuideHeading(Icons.Default.Home, "Käyttötila: valitse ja kerro")
-                    Text("Paina kuvakorttia: sana kuuluu ja kortti suurenee asetusten mukaan. " +
-                        "Kansio avautuu yhdellä painalluksella. Koti vie aloitussivulle ja Takaisin edelliseen kansioon.")
-                    Text("Tilannekuvasivulla paina kuvan merkittyä aluetta. Alue voi puhua tai avata kansion. " +
-                        "Tavallisia kortteja voi olla myös tilannekuvan alla.")
-                    Text("Viestipalkki kokoaa valitut sanat. Paina palkkia kuullaksesi lauseen. " +
-                        "Voit poistaa viimeisen sanan, tyhjentää palkin tai kääntää sen 180° keskustelukumppanille. " +
-                        "Suuresta lukunäkymästä poistutaan Sulje-painikkeella.")
-                    Text("Kyllä ja Ei ovat ydinsanapalkissa. Muut-painikkeesta löydät muut kiinnitetyt ydinsanat. " +
-                        "Ydinsanoja voi olla enintään kuusi.")
-
-                    GuideHeading(Icons.Default.Edit, "Muokkaustila: rakenna oma sanasto")
-                    Text("Lukkopainike avaa asetetun tarkistuksen: kertolaskun, PIN-koodin tai vahvistuksen. " +
-                        "Kolmen sormen alaspyyhkäisy avaa muokkauksen suoraan muissa suojauksissa, " +
-                        "mutta PIN-suojauksessa tarvitaan aina PIN-koodi.")
-                    Text("Lisää-painikkeesta luot kortin tai kansion. Valitse kuva symbolikirjastosta, " +
-                        "galleriasta tai kamerasta. Voit muuttaa kuvan kohdistusta, värejä, puhetta ja äänitettä. " +
-                        "Tilannekuvasivulle valitaan taustakuva ja piirretään puhuvat alueet.")
-                    Text("Kirjastosi sisältää sovellukseen tuodut omat kuvat. Voit käyttää samaa kuvaa uudelleen. " +
-                        "Kirjastosta poistaminen on pysyvää: lue vahvistus huolellisesti. Sitä ei voi kumota.")
-                    Text("Tuplapainallus avaa kortin tai kansion muokkauksen. Takaisin tallentaa ja punainen " +
-                        "Peruuta hylkää muutokset. Paina Järjestä ja siirrä kohteita painikkeilla. " +
-                        "Kansiot ja kortit järjestetään omissa ryhmissään. Lopuksi paina Valmis järjestely. " +
-                        "Pitkä painallus aloittaa valinnan. Roskakori poistaa valitut kohteet ja Kumoa palauttaa " +
-                        "poistoja. Kumoa ennen muokkaustilasta poistumista: silloin poistot siivotaan pysyvästi.")
-
-                    GuideHeading(Icons.Default.Settings, "Sanojen tuki ja ohjaustavat")
-                    Text("Sanojen tuki -asetuksesta valitaan tavutus tai taivutusmuodot. Tavutus puhuu ensin " +
-                        "sanan ja sitten tavut. Taivutusmuodot-tilassa valitse haluamasi muoto ennen viestiin lisäämistä.")
-                    Text("Tavuta vain kolme ensimmäistä kertaa on aluksi pois päältä. Kun se on päällä, " +
-                        "jokaisen kortin, kansion ja tilannekuvan alueen kolme ensimmäistä valintaa tavutetaan. " +
-                        "Neljäs valinta on tavallinen. Kerrat muistetaan myös uudelleenkäynnistyksen jälkeen. " +
-                        "Nollaa tavutuksen harjoittelukerrat aloittaa harjoittelun alusta. Lauseen toisto ei kuluta kertoja.")
-                    Text("Painalluksen vähimmäiskesto auttaa tahattomiin kosketuksiin. Pidä painettuna, kunnes " +
-                        "pitopalkki täyttyy. Tuplapainalluksen estoaika ehkäisee toistuvia valintoja. " +
-                        "Muokkaustilassa näitä viiveitä ei käytetä.")
-                    Text("Skannaus korostaa yhden kohteen kerrallaan. Automaattisessa skannauksessa valitse " +
-                        "näyttökosketuksella, Enterillä tai äänenvoimakkuus ylös -painikkeella. Manuaalisessa " +
-                        "skannauksessa Seuraava on välilyönti tai äänenvoimakkuus alas; Valitse on Enter tai " +
-                        "äänenvoimakkuus ylös. Näkyvät ohjauspainikkeet voi ottaa käyttöön asetuksista.")
-
-                    GuideHeading(Icons.Default.Lock, "Pidä Symbo näytöllä")
-                    Text("Näytön kiinnitys on Androidin toiminto. Se ei ole sama kuin Symbon muokkauslukko. " +
-                        "Valikkojen nimet ja poistumiseleet vaihtelevat laitteittain.")
-                    Text("1. Avaa laitteen turvallisuusasetukset. Etsi Näytön kiinnitys tai Sovelluksen kiinnitys.\n" +
-                        "2. Ota kiinnitys käyttöön. Valitse myös PIN-koodin tai näytön lukituksen kysyminen poistuttaessa.\n" +
-                        "3. Palaa Symboon. Avaa viimeksi käytetyt sovellukset, paina Symbon kuvaketta ja valitse Kiinnitä.\n" +
-                        "4. Harjoittele irrottaminen aikuisen kanssa laitteen näyttämillä ohjeilla. " +
-                        "Eleohjauksessa se on usein pyyhkäisy ylös ja pito; painikeohjauksessa kahden painikkeen pito.")
-                    Button(
-                        onClick = {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    GuideSection("Käyttötila: valitse ja kerro", {
+                        GuideDiagram("Kansio avaa sivun, kuvakortti puhuu ja tilannekuvan alue puhuu. Viestin voi kääntää 180 astetta.") {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                MiniTile("Kansio", Icons.Default.Folder, Modifier.weight(1f))
+                                MiniTile("Kuvakortti", Icons.Default.Image, Modifier.weight(1f))
+                                MiniTile("Tilannekuva", Icons.Default.Panorama, Modifier.weight(1f), scene = true)
+                            }
+                            Surface(color = guideBlue, contentColor = Color.White, shape = MaterialTheme.shapes.small) {
+                                Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Viestipalkki")
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.ScreenRotation, null); Text("180°")
+                                    }
+                                }
+                            }
+                        }
+                    }, listOf(
+                        "Paina kuvakorttia. Sana kuuluu ja kortti suurenee asetusten mukaan.",
+                        "Paina kansiota ja avaa sivu. Koti vie aloitussivulle. Takaisin palaa edelliseen kansioon.",
+                        "Paina tilannekuvan merkittyä aluetta. Se puhuu tai avaa kansion. Myös kuvan alla voi olla kortteja.",
+                        "Viestipalkki kokoaa sanat. Paina palkkia ja kuuntele lause. Voit poistaa viimeisen sanan, tyhjentää viestin tai kääntää sen 180°. Sulje lopettaa lukunäkymän.",
+                        "Kyllä ja Ei ovat ydinsanapalkissa. Muut avaa muut ydinsanat. Ydinsanoja voi olla enintään kuusi.",
+                        "Pitkien nimien lyhennys koskee vain ruudukkoa. Viestissä ja suurennuksessa koko nimi säilyy.",
+                    ))
+                    GuideSection("Muokkaustila: rakenna oma sanasto", {
+                        GuideDiagram("Avaa lukosta tai kolmella sormella alaspäin. Lisää, järjestä kahvasta, poista roskakoriin ja kumoa nuolesta.") {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                MiniTile("Avaa", Icons.Default.Lock)
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Row { repeat(3) { Icon(Icons.Default.South, null, Modifier.size(24.dp), tint = guideBlue) } }
+                                    Text("3 sormea", color = guideBlue, style = MaterialTheme.typography.labelMedium)
+                                }
+                                MiniTile("Lisää", Icons.Default.Add)
+                                MiniTile("Järjestä", Icons.Default.DragIndicator)
+                                MiniTile("Poista", Icons.Default.Delete)
+                                MiniTile("Kumoa", Icons.AutoMirrored.Filled.Undo)
+                            }
+                        }
+                    }, listOf(
+                        "Lukkopainike kysyy asetetun kertolaskun, PIN-koodin tai vahvistuksen.",
+                        "Pyyhkäise kolmella sormella alas ja avaa muokkaus. PIN-suojauksessa tarvitaan aina PIN-koodi.",
+                        "Lisää (+) avaa kuvalähteet ja uudet kohteet omissa ryhmissään. Kirjastosi, symbolit, galleria ja kamera toimivat ilman omaa verkkopalvelua.",
+                        "Tuplapainallus avaa muokkauksen. Takaisin tallentaa. Punainen Peruuta hylkää muutokset. Käännä-painike on esikatselukuvan alla.",
+                        "Järjestä-tilassa raahaa kahvasta heti tai pidä kohdetta hetki paikallaan. Nopea pyyhkäisy vierittää. Voit myös valita kohteen ja painaa alareunan siirtonuolia. Kansiot ja kortit pysyvät omissa ryhmissään.",
+                        "Tavallisessa muokkaustilassa pitkä painallus valitsee. Raahaa sen jälkeen roskakoriin tai poista valitut painikkeella. Kumoa palauttaa poiston.",
+                        "Kumoa ennen muokkaustilasta poistumista. Poistu muokkaustilasta siivoaa poistot pysyvästi. Asetuksissa käyminen ei päätä istuntoa.",
+                        "Kirjastosi säilyttää tuodut kuvat uudelleenkäyttöön. Kirjastosta poistaminen on pysyvää eikä sitä voi kumota. Käytössä olevaa kuvaa ei voi poistaa.",
+                    ))
+                    GuideSection("Sanojen tuki ja ohjaustavat", {
+                        GuideDiagram("Tavutuskortti o - me - na, täyttyvä pitopalkki ja kohteen ympärillä oleva skannauskehys.") {
+                            Surface(color = Color.White, border = BorderStroke(3.dp, guideBlue),
+                                shape = MaterialTheme.shapes.medium) {
+                                Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(Icons.Default.LocalFlorist, null, Modifier.size(44.dp), tint = guideBlue)
+                                    Text("o - me - na", color = guideBlue, style = MaterialTheme.typography.titleLarge)
+                                    LinearProgressIndicator(progress = { .65f }, Modifier.fillMaxWidth().padding(top = 12.dp),
+                                        color = guideBlue, trackColor = guideOrange)
+                                    Text("Pidä → valitse", color = guideBlue)
+                                }
+                            }
+                            Text("Kehys näyttää skannattavan kohteen.", color = guideBlue)
+                        }
+                    }, listOf(
+                        "Sanojen tuki -asetuksesta valitaan tavutus tai taivutusmuodot. Tavutus puhuu ensin sanan ja sitten tavut.",
+                        "Taivutusmuodot-tilassa valitse perusmuoto tai taivutusmuoto ennen viestiin lisäämistä.",
+                        "Uusi sana saa taivutusehdotukset automaattisesti. Oma muokkaus tai tyhjennys pysäyttää automatiikan. Ehdota-painike on heti oman kentän alla. Tarkista ehdotukset, etenkin nimet ja yhdyssanat.",
+                        "Tavuta vain kolme ensimmäistä kertaa on aluksi pois. Kun se on päällä, neljäs valinta on tavallinen. Kerrat säilyvät käynnistysten välillä. Nollaa tavutuksen harjoittelukerrat aloittaa alusta. Lauseen toisto ei kuluta kertoja.",
+                        "Painalluksen vähimmäiskesto auttaa tahattomiin kosketuksiin. Pidä painettuna, kunnes palkki täyttyy. Peräkkäisten painallusten estoaika ehkäisee toistuvia valintoja. Nämä viiveet eivät koske muokkausta.",
+                        "Skannaus korostaa yhden kohteen kerrallaan. Automaattinen valinta: kosketus, Enter tai äänenvoimakkuus ylös.",
+                        "Manuaalinen skannaus: Seuraava on välilyönti tai äänenvoimakkuus alas. Valitse on Enter tai äänenvoimakkuus ylös. Näkyvät ohjauspainikkeet saa asetuksista.",
+                    ))
+                    GuideSection("Pidä Symbo näytöllä", {
+                        GuideDiagram("1. Avaa Androidin asetukset. 2. Ota näytön kiinnitys käyttöön. 3. Kiinnitä Symbo ja suojaa poistuminen lukituksella.") {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                MiniTile("1. Asetukset", Icons.Default.Settings)
+                                DiagramArrow()
+                                MiniTile("2. Kiinnitys", Icons.Default.PushPin)
+                                DiagramArrow()
+                                MiniTile("3. Symbo", Icons.Default.Lock)
+                            }
+                        }
+                    }, listOf(
+                        "Näytön kiinnitys on Androidin toiminto, ei Symbon muokkauslukko. Valikot ja poistumiseleet vaihtelevat laitteittain.",
+                        "Avaa laitteen turvallisuusasetukset. Etsi Näytön kiinnitys tai Sovelluksen kiinnitys ja ota se käyttöön.",
+                        "Ota myös PIN-koodin tai näytön lukituksen kysyminen käyttöön kiinnityksestä poistuttaessa.",
+                        "Palaa Symboon. Avaa viimeksi käytetyt sovellukset, paina Symbon kuvaketta ja valitse Kiinnitä.",
+                        "Harjoittele irrottaminen aikuisen kanssa laitteen ohjeilla. Yleensä pyyhkäistään ylös ja pidetään tai pidetään kahta navigointipainiketta.",
+                    )) {
+                        Button({
                             settingsError = null
                             openDeviceSettings(context, Settings.ACTION_SECURITY_SETTINGS,
                                 "Laitteen asetuksia ei voitu avata. Avaa ne laitteen omasta Asetukset-sovelluksesta.",
                                 { settingsError = it })
-                        },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                    ) { Text("Avaa laitteen turvallisuusasetukset") }
-                    settingsError?.let {
-                        Text(it, color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                        }, Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Avaa laitteen turvallisuusasetukset") }
+                        settingsError?.let { Text(it, color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
                     }
-
-                    GuideHeading(Icons.Default.Info, "Varmuuskopioi turvallisesti")
-                    Text("Tallenna varmuuskopio asetuksista ZIP-tiedostona laitteen muistiin tai esimerkiksi " +
-                        "Google Driveen, jos se näkyy tiedostovalitsimessa. Palautus korvaa nykyisen sanaston ja " +
-                        "asetukset sekä nollaa tavutuksen harjoittelukerrat. Tee ensin kopio nykyisistä tiedoista.")
-                    Text("ZIP-tiedostoa ei salata. Se sisältää henkilökohtaiset kuvat, äänitteet ja PIN-koodin. " +
-                        "Säilytä tiedosto turvallisessa paikassa äläkä jaa sitä ulkopuolisille.")
+                    GuideSection("Varmuuskopioi turvallisesti", {
+                        GuideDiagram("Symbo viedään ZIP-tiedostoon. Tallenna ZIP laitteen muistiin tai tiedostovalitsimen Google Driveen.") {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                                MiniTile("Symbo", Icons.Default.Forum)
+                                DiagramArrow()
+                                MiniTile("ZIP", Icons.Default.FolderZip)
+                                DiagramArrow()
+                                Column {
+                                    MiniTile("Google Drive", Icons.Default.Cloud)
+                                    MiniTile("Laite", Icons.Default.PhoneAndroid)
+                                }
+                            }
+                        }
+                    }, listOf(
+                        "Tallenna asetuksista ZIP-varmuuskopio laitteen muistiin tai Google Driveen, jos Drive näkyy tiedostovalitsimessa.",
+                        "Palautus korvaa nykyisen sanaston ja asetukset sekä nollaa tavutuksen harjoittelukerrat. Tee ensin kopio nykyisistä tiedoista.",
+                        "Kopio sisältää sanaston käyttämät kuvat ja äänet, mutta ei kirjaston irrallisia kuvia.",
+                        "ZIP-tiedostoa ei salata. Se sisältää henkilökohtaisen median ja PIN-koodin. Säilytä kopio turvallisesti äläkä jaa sitä ulkopuolisille.",
+                    ))
                 }
+                HorizontalDivider()
+                Button(onDismiss, Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Sulje ohje") }
             }
         }
     }
 }
 
 @Composable
-private fun GuideHeading(icon: ImageVector, text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Icon(icon, contentDescription = null)
-        Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+private fun GuideSection(title: String, illustration: @Composable () -> Unit, points: List<String>,
+    extra: @Composable ColumnScope.() -> Unit = {}) {
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            illustration()
+            Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+            points.forEach { point ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("•", color = MaterialTheme.colorScheme.onSurface)
+                    Text(point, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+            extra()
+        }
     }
+}
+
+@Composable
+private fun GuideDiagram(description: String, content: @Composable ColumnScope.() -> Unit) {
+    Surface(color = Color(0xFFFFF3DF), shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = description }) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    }
+}
+
+@Composable
+private fun MiniTile(label: String, icon: ImageVector, modifier: Modifier = Modifier, scene: Boolean = false) {
+    Surface(modifier.widthIn(min = 64.dp), color = if (scene) guideBlue else Color.White,
+        contentColor = if (scene) Color.White else guideBlue, shape = MaterialTheme.shapes.small,
+        border = BorderStroke(2.dp, guideBlue)) {
+        Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(icon, null, Modifier.size(32.dp), tint = if (scene) guideOrange else guideBlue)
+            Text(label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+@Composable
+private fun DiagramArrow() {
+    Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(24.dp), tint = guideBlue)
 }

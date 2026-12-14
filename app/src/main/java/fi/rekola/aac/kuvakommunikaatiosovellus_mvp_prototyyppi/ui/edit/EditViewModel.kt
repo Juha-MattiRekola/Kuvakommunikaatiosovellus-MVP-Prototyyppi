@@ -15,6 +15,10 @@ import java.util.logging.Level
 import java.util.logging.Logger
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.FinnishInflectionSuggester
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.FinnishSyllabifier
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordForms
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordFormsParser
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdGeometry
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdHotspotCoords
@@ -36,6 +40,17 @@ class EditViewModel(
     private var nextHotspotId = -1L
 
     init {
+        viewModelScope.launch {
+            state.map { current -> current.drafts.map { draft ->
+                Triple(draft.card?.takeIf { it.id == 0L && !draft.hasUserManuallyEditedInflections }?.label,
+                    draft.hotspots.filter { it.id < 0 && !it.isDeleted &&
+                        it.id !in draft.manuallyEditedHotspotInflections }.map { it.id to it.label },
+                    draft.hasUserManuallyEditedInflections)
+            } }.distinctUntilChanged().collectLatest {
+                delay(350)
+                state.update { current -> current.copy(drafts = current.drafts.map(::withAutomaticInflections)) }
+            }
+        }
         viewModelScope.launch {
             repository.observeImageReferences().catch { report("Kuvien käyttökohteiden lukeminen epäonnistui.", it) }
                 .collect { references -> state.update { it.copy(imageReferences = references) } }
@@ -106,6 +121,7 @@ class EditViewModel(
         if (state.value.canGoBack) navigate(state.value.history.lastOrNull()
             ?: state.value.currentFolder?.folder?.parentId ?: StarterVocabulary.ROOT_ID, state.value.history.dropLast(1))
     }
+    fun goHome() = navigate(StarterVocabulary.ROOT_ID, emptyList())
     private fun navigate(id: Long, history: List<Long>) {
         state.update { it.copy(currentFolderId = id, history = history, selectedCards = emptySet(),
             selectedFolders = emptySet(), selectionMode = false, loading = it.currentFolderId != id) }
@@ -129,6 +145,22 @@ class EditViewModel(
 
     fun moveContent(id: Long, folder: Boolean, delta: Int) = operation("Järjestyksen tallentaminen epäonnistui.") {
         repository.moveContent(state.value.currentFolderId, id, folder, delta)
+    }
+
+    fun reorderContent(id: Long, targetId: Long, folder: Boolean) {
+        val ids = if (folder) state.value.folders.map { it.folder.id } else state.value.cards.map { it.card.id }
+        val from = ids.indexOf(id)
+        val to = ids.indexOf(targetId)
+        if (from < 0 || to < 0) {
+            showError("Siirrettävää kohdetta ei löydy tästä kansiosta.")
+            return
+        }
+        if (from != to) {
+            val parentId = state.value.currentFolderId
+            operation("Järjestyksen tallentaminen epäonnistui.") {
+                repository.reorderContent(parentId, id, targetId, folder)
+            }
+        }
     }
 
     fun dropOnTrash(id: Long, folder: Boolean) = operation("Poistaminen epäonnistui.") {
@@ -222,6 +254,64 @@ class EditViewModel(
     fun updateHotspot(id: Long, transform: (VsdHotspotEntity) -> VsdHotspotEntity) = updateDraft { draft ->
         draft.copy(hotspots = draft.hotspots.map { if (it.id == id) transform(it) else it })
     }
+
+    fun setSyllables(value: String, hotspotId: Long? = null) =
+        changeWordForms(hotspotId, manualInflections = false) { it.copy(syllables = value) }
+
+    fun setInflections(value: String, hotspotId: Long? = null) =
+        changeWordForms(hotspotId, manualInflections = true) {
+            it.copy(inflections = value.split(',').map(String::trim).filter(String::isNotEmpty))
+        }
+
+    fun suggestSyllables(hotspotId: Long? = null) {
+        val draft = state.value.draft ?: return
+        val label = if (hotspotId == null) draft.label else (draft.hotspots.firstOrNull { it.id == hotspotId } ?: return).label
+        setSyllables(FinnishSyllabifier.display(FinnishSyllabifier.syllabify(label)), hotspotId)
+    }
+
+    fun suggestInflections(hotspotId: Long? = null) {
+        val draft = state.value.draft ?: return
+        val label = if (hotspotId == null) draft.label else (draft.hotspots.firstOrNull { it.id == hotspotId } ?: return).label
+        changeWordForms(hotspotId, manualInflections = true) {
+            it.copy(inflections = FinnishInflectionSuggester.suggest(label))
+        }
+    }
+
+    fun clearWordForms(hotspotId: Long? = null) = updateDraft { draft ->
+        if (hotspotId == null) draft.copy(card = draft.card?.copy(wordForms = null),
+            hasUserManuallyEditedInflections = true)
+        else draft.copy(hotspots = draft.hotspots.map { if (it.id == hotspotId) it.copy(wordForms = null) else it },
+            manuallyEditedHotspotInflections = draft.manuallyEditedHotspotInflections + hotspotId)
+    }
+
+    private fun changeWordForms(hotspotId: Long?, manualInflections: Boolean, change: (WordForms) -> WordForms) =
+        updateDraft { draft ->
+            if (hotspotId == null) draft.copy(
+                card = draft.card?.copy(wordForms = WordFormsParser.format(change(WordFormsParser.parse(draft.card.wordForms)))),
+                hasUserManuallyEditedInflections = draft.hasUserManuallyEditedInflections || manualInflections,
+            ) else draft.copy(
+                hotspots = draft.hotspots.map { row -> if (row.id != hotspotId) row else
+                    row.copy(wordForms = WordFormsParser.format(change(WordFormsParser.parse(row.wordForms)))) },
+                manuallyEditedHotspotInflections = if (manualInflections)
+                    draft.manuallyEditedHotspotInflections + hotspotId else draft.manuallyEditedHotspotInflections,
+            )
+        }
+
+    private fun withAutomaticInflections(draft: ContentDraft): ContentDraft {
+        fun forms(label: String, raw: String?): String? = try {
+            WordFormsParser.format(WordFormsParser.parse(raw).copy(inflections = FinnishInflectionSuggester.suggest(label)))
+        } catch (_: IllegalArgumentException) {
+            raw
+        }
+        return draft.copy(
+            card = draft.card?.let { card -> if (card.id == 0L && !draft.hasUserManuallyEditedInflections)
+                card.copy(wordForms = forms(card.label, card.wordForms)) else card },
+            hotspots = draft.hotspots.map { row ->
+                if (row.id < 0 && !row.isDeleted && row.id !in draft.manuallyEditedHotspotInflections)
+                    row.copy(wordForms = forms(row.label, row.wordForms)) else row
+            },
+        )
+    }
     fun recordHotspot(id: Long, path: String) {
         trackMedia(listOf(path))
         updateHotspot(id) { it.copy(audioPath = path) }
@@ -264,9 +354,9 @@ class EditViewModel(
         state.update { current -> current.copy(drafts = current.drafts.mapIndexed { index, draft ->
             if (index == current.draftIndex) {
                 val updated = transform(draft)
-                if (draft.card?.isCoreWord == false && updated.card?.isCoreWord == true && !current.canToggleCore)
-                    updated.copy(card = updated.card.copy(isCoreWord = false))
-                else updated
+                val checked = if (draft.card?.isCoreWord == false && updated.card?.isCoreWord == true && !current.canToggleCore)
+                    updated.copy(card = updated.card.copy(isCoreWord = false)) else updated
+                checked
             } else draft
         }) }
     }
@@ -348,7 +438,7 @@ class EditViewModel(
     private fun saveDrafts(beforeSave: suspend () -> Unit, openHybrid: Boolean) = operation("Tallentaminen epäonnistui. Muutokset ovat edelleen auki.") {
         beforeSave()
         require(state.value.pendingImages.isEmpty()) { "Valitse ensin, miten kuvat liitetään." }
-        val drafts = state.value.drafts
+        val drafts = state.value.drafts.map(::withAutomaticInflections)
         require(drafts.all { it.label.isNotBlank() }) { "Kirjoita jokaiselle kortille ja kansiolle nimi." }
         drafts.forEach {
             WordFormsParser.parse(it.card?.wordForms)

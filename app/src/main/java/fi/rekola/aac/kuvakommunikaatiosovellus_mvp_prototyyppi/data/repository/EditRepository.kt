@@ -12,6 +12,7 @@ data class VsdSaveResult(val folderId: Long, val obsoletePaths: Set<String>, val
 interface EditRepository : UsageRepository {
     fun observeImageReferences(): Flow<List<ImageReference>>
     suspend fun moveContent(parentId: Long, id: Long, folder: Boolean, delta: Int)
+    suspend fun reorderContent(parentId: Long, id: Long, targetId: Long, folder: Boolean)
     suspend fun deleteUnusedLibraryImages(paths: Set<String>, delete: suspend (Set<String>) -> Unit)
     suspend fun saveVsdPage(folder: FolderWithImages, hotspots: List<VsdHotspotEntity>): VsdSaveResult
     fun observeCard(id: Long): Flow<CardWithImages?>

@@ -104,24 +104,105 @@ object FinnishInflectionSuggester {
         "surullinen" to "surullisen surullista surulliselle",
         "vihainen" to "vihaisen vihaista vihaiselle",
         "väsynyt" to "väsyneen väsynyttä väsyneelle",
+        "sukka" to "sukan sukkaa sukalle sukat",
+        "paita" to "paidan paitaa paidalle paidat",
+        "opettaja" to "opettajan opettajaa opettajalle",
+        "hyvä" to "hyvän hyvää hyvälle parempi paras",
+        "huono" to "huonon huonoa huonolle huonompi huonoin",
+        "iso" to "ison isoa isolle isompi isoin",
+        "pieni" to "pienen pientä pienelle pienempi pienin",
+        "uusi" to "uuden uutta uudelle uudempi uusin",
+        "vanha" to "vanhan vanhaa vanhalle vanhempi vanhin",
+        "kuuma" to "kuuman kuumaa kuumalle kuumempi kuumin",
+        "kylmä" to "kylmän kylmää kylmälle kylmempi kylmin",
+        "märkä" to "märän märkää märälle",
+        "kuiva" to "kuivan kuivaa kuivalle",
+        "nopea" to "nopean nopeaa nopealle nopeampi nopein",
+        "hidas" to "hitaan hidasta hitaalle hitaampi hitain",
+        "onnellinen" to "onnellisen onnellista onnelliselle",
+        "puhua" to "puhun puhut puhuu puhumme puhutte puhuvat puhuin puhutaan",
+        "kävellä" to "kävelen kävelet kävelee kävelemme kävelette kävelevät kävelin kävellään",
+        "juosta" to "juoksen juokset juoksee juoksemme juoksette juoksevat juoksin juostaan",
+        "istua" to "istun istut istuu istumme istutte istuvat istuin istutaan",
+        "seisoa" to "seison seisot seisoo seisomme seisotte seisovat seisoin seistään",
+        "odottaa" to "odotan odotat odottaa odotamme odotatte odottavat odotin odotetaan",
+        "etsiä" to "etsin etsit etsii etsimme etsitte etsivät etsin etsitään",
+        "löytää" to "löydän löydät löytää löydämme löydätte löytävät löysin löydetään",
+        "avata" to "avaan avaat avaa avaamme avaatte avaavat avasin avataan",
+        "sulkea" to "suljen suljet sulkee suljemme suljette sulkevat suljin suljetaan",
+        "pestä" to "pesen peset pesee pesemme pesette pesevät pesin pestään",
+        "pukea" to "puen puet pukee puemme puette pukevat puin puetaan",
+        "riisua" to "riisun riisut riisuu riisumme riisutte riisuvat riisuin riisutaan",
+        "palata" to "palaan palaat palaa palaamme palaatte palaavat palasin palataan",
+        "purra" to "puren puret puree puremme purette purevat purin purraan",
+        "panna" to "panen panet panee panemme panette panevat panin pannaan",
+        "meri" to "meren merta merelle mereen",
+        "vene" to "veneen venettä veneelle veneeseen",
+        "osoite" to "osoitteen osoitetta osoitteelle osoitteeseen",
+        "pankki" to "pankin pankkia pankille pankkiin",
     )
     private const val vowels = "aeiouyäö"
 
     fun suggest(word: String): List<String> {
         val base = Normalizer.normalize(word.trim(), Normalizer.Form.NFC).lowercase(Locale.ROOT)
         if (!base.matches(Regex("[a-zåäö]+"))) return emptyList()
-        val forms = dictionary[base]?.split(' ') ?: regularNounForms(base)
+        if (base.length < 2 || base.none { it in vowels }) return emptyList()
+        val forms = dictionary[base]?.split(' ') ?: regularForms(base)
         return forms.map(String::trim).filter(String::isNotEmpty).distinct()
     }
 
-    private fun regularNounForms(base: String): List<String> {
-        // Only simple vowel stems without consonant gradation: omena, kynä, kamera.
-        // Unknown infinitives, i/e-stems and consonant clusters need a dictionary.
-        if (base.length < 3 || base.last() !in "aäoöuy" ||
-            base[base.lastIndex - 1] !in "mnlrvj" ||
-            base[base.lastIndex - 2] !in vowels
-        ) return emptyList()
-        val partitive = if (base.any { it in "aou" }) "a" else "ä"
-        return listOf("${base}n", "$base$partitive", "${base}lle", "$base${base.last()}n")
+    private fun regularForms(base: String): List<String> {
+        val a = if (base.any { it in "aou" }) "a" else "ä"
+        val root = base.dropLast(1)
+        return when {
+            base.endsWith("nen") -> base.dropLast(3).let {
+                listOf("${it}sen", "${it}st$a", "${it}selle")
+            }
+            listOf("uus", "yys", "aus", "äys", "ous", "öys").any(base::endsWith) ->
+                listOf("${root}den", "${root}tt$a", "${root}delle")
+            listOf("us", "ys", "os", "ös").any(base::endsWith) -> base.dropLast(2).let {
+                val u = if (base.endsWith("ys") || base.endsWith("ös")) "y" else "u"
+                val stem = if (base.endsWith("os") || base.endsWith("ös")) "${it}${base[base.lastIndex - 1]}kse"
+                    else "${it}${u}kse"
+                listOf("${stem}n", "${base}t$a", "${stem}lle")
+            }
+            base.endsWith("in") -> base.dropLast(2).let {
+                listOf("${it}imen", "${base}t$a", "${it}imelle")
+            }
+            base.length > 3 && listOf("lla", "llä", "nna", "nnä", "rra", "rrä", "sta", "stä").any(base::endsWith) ->
+                (base.dropLast(2) + "e").let { verbForms(it, it) }
+            base.length > 3 && (base.endsWith("ta") || base.endsWith("tä")) ->
+                (weaken(base.dropLast(2)) + a).let { verbForms(it, it) }
+            base.length > 3 && base.takeLast(2) in
+                setOf("aa", "ää", "oa", "öä", "ua", "yä", "ea", "eä", "ia", "iä") ->
+                verbForms(weaken(root), root)
+            base.last() == 'i' -> listOf("${weaken(base)}n", "$base$a", "${weaken(base)}lle", "${base}in")
+            base.last() == 'e' -> listOf("${base}en", "${base}tt$a", "${base}elle", "${base}eseen")
+            base.last() in vowels -> {
+                val weak = weaken(base)
+                val longVowel = base.length > 1 && base.last() == base[base.lastIndex - 1]
+                listOf("${weak}n", "$base${if (longVowel) "t$a" else a}",
+                    "${weak}lle", if (longVowel) "${base}h${base.last()}n" else "$base${base.last()}n")
+            }
+            else -> emptyList()
+        }
+    }
+
+    private fun verbForms(weak: String, strong: String): List<String> {
+        val third = if (strong.takeLast(2).let { it.length == 2 && it[0] == it[1] }) strong else strong + strong.last()
+        val vat = if (strong.any { it in "aou" }) "vat" else "vät"
+        return listOf("${weak}n", "${weak}t", third, "${weak}mme", "${weak}tte", "$strong$vat")
+    }
+
+    private fun weaken(stem: String): String {
+        val lastVowel = stem.indexOfLast { it in vowels }
+        if (lastVowel != stem.lastIndex || lastVowel < 2) return stem
+        val before = stem.substring(0, lastVowel)
+        val replacements = listOf("kk" to "k", "pp" to "p", "tt" to "t", "nk" to "ng",
+            "mp" to "mm", "nt" to "nn", "lt" to "ll", "rt" to "rr")
+        val pair = replacements.firstOrNull { before.endsWith(it.first) }
+        if (pair != null) return before.dropLast(pair.first.length) + pair.second + stem.last()
+        return if (before.endsWith("t") && before.lastIndex > 0 && before[before.lastIndex - 1] in vowels)
+            before.dropLast(1) + "d" + stem.last() else stem
     }
 }

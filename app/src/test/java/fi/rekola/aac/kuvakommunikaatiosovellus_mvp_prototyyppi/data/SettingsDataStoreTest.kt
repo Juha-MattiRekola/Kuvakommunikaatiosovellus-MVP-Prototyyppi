@@ -1,6 +1,8 @@
 package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.AppSettings
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.EditProtectionType
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.EnlargeSpeed
@@ -38,6 +40,7 @@ class SettingsDataStoreTest {
         assertEquals(AppSettings(), store.settings.first())
         val expected = AppSettings(
             portraitColumns = 4, landscapeColumns = 6,
+            shortenLongTileLabels = true,
             showMessageBar = false, showMessageBarArrows = true,
             navBarPosition = NavBarPosition.LEFT, showGridScrollArrows = true,
             minPressDurationMs = 500, doubleTapBlockMs = 600,
@@ -56,6 +59,19 @@ class SettingsDataStoreTest {
         job.cancelAndJoin()
         val reopened = SettingsDataStore(PreferenceDataStoreFactory.create(scope = backgroundScope) { file })
         assertEquals(expected, reopened.settings.first())
+        reopened.update { it.copy(shortenLongTileLabels = false) }
+        assertFalse(reopened.settings.first().shortenLongTileLabels)
+        assertEquals(expected.copy(shortenLongTileLabels = false), reopened.settings.first())
+    }
+
+    @Test
+    fun legacyPreferencesWithoutLabelShorteningDefaultToFalse() = runTest {
+        val file = File(temporaryFolder.root, "legacy.preferences_pb")
+        val preferences = PreferenceDataStoreFactory.create(scope = backgroundScope) { file }
+        preferences.edit { it[intPreferencesKey("portrait_columns")] = 4 }
+        val settings = SettingsDataStore(preferences).settings.first()
+        assertEquals(4, settings.portraitColumns)
+        assertFalse(settings.shortenLongTileLabels)
     }
 
     @Test

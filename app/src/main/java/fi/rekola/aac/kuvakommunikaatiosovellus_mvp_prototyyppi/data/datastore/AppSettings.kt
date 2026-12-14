@@ -35,6 +35,7 @@ data class AppSettings(
     val scanMethod: ScanMethod = ScanMethod.AUTOMATIC,
     val scanIncludeNavigation: Boolean = true,
     val scanShowManualControls: Boolean = true,
+    val shortenLongTileLabels: Boolean = false,
 ) {
     init {
         require(portraitColumns > 0 && landscapeColumns > 0) { "Sarakkeita on oltava vähintään yksi." }

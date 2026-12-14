@@ -325,40 +325,11 @@ fun VsdEditorScreen(
                     Modifier.fillMaxWidth().then(panelInput.fieldModifier()), enabled = !blocked, singleLine = true,
                     label = { Text("Tekstivastine") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = panelInput.keyboardActions)
-                val forms = remember(selected.wordForms) {
-                    try { WordFormsParser.parse(selected.wordForms) }
-                    catch (error: IllegalArgumentException) { null }
-                }
-                if (forms == null) {
-                    Text("Sanamuotojen rakenne on virheellinen.", color = MaterialTheme.colorScheme.error)
-                    EditButton("Tyhjennä sanamuodot", Icons.Default.Delete, !blocked) {
-                        vm.updateHotspot(selected.id) { it.copy(wordForms = null) }
-                    }
-                } else {
-                    key(selected.id) {
-                        var inflections by remember { mutableStateOf(forms.inflections.joinToString(", ")) }
-                        LaunchedEffect(forms.inflections) {
-                            if (inflections.split(',').map(String::trim).filter(String::isNotBlank) != forms.inflections)
-                                inflections = forms.inflections.joinToString(", ")
-                        }
-                        OutlinedTextField(inflections, { value ->
-                            inflections = value
-                            vm.updateHotspot(selected.id) { it.copy(wordForms = WordFormsParser.format(
-                                forms.copy(inflections = value.split(',').map(String::trim).filter(String::isNotBlank)))) }
-                        }, Modifier.fillMaxWidth().then(panelInput.fieldModifier()), enabled = !blocked,
-                            label = { Text("Taivutusmuodot pilkulla erotettuina") },
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = panelInput.keyboardActions)
-                    }
-                    OutlinedTextField(forms.syllables, { value ->
-                        vm.updateHotspot(selected.id) { it.copy(wordForms = WordFormsParser.format(forms.copy(syllables = value))) }
-                    }, Modifier.fillMaxWidth().then(panelInput.fieldModifier()), enabled = !blocked,
-                        label = { Text("Tavutus (esimerkiksi ve-si)") },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = panelInput.keyboardActions)
-                }
-                if (forms != null) WordSuggestionButtons(selected.label, forms, !blocked) { value ->
-                    vm.updateHotspot(selected.id) { it.copy(wordForms = WordFormsParser.format(value)) }
+                key(selected.id) {
+                    WordFormFields(selected.wordForms, selected.label, !blocked, panelInput,
+                        { vm.setSyllables(it, selected.id) }, { vm.setInflections(it, selected.id) },
+                        { vm.suggestSyllables(selected.id) }, { vm.suggestInflections(selected.id) },
+                        { vm.clearWordForms(selected.id) })
                 }
                 Text(if (selected.audioPath == null) "Äänivastine: suomenkielinen puhesynteesi" else "Äänivastine: oma äänite")
                 (recording.errorMessage ?: playback.errorMessage)?.let { Text(it, color = MaterialTheme.colorScheme.error) }

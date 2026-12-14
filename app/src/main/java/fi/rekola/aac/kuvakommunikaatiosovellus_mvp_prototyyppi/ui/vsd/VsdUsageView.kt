@@ -41,11 +41,13 @@ fun VsdUsageView(state: UsageUiState, vm: UsageViewModel, modifier: Modifier = M
                 contentPadding = PaddingValues(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(state.folders, key = { "folder:${it.folder.id}" }) { folder ->
                     FolderTile(folder, folderActivation(vm, folder), state.settings.minPressDurationMs,
-                        Modifier.width(112.dp).fillMaxHeight().scanHighlight(state.scanKey == "folder:${folder.folder.id}"))
+                        Modifier.width(112.dp).fillMaxHeight().scanHighlight(state.scanKey == "folder:${folder.folder.id}"),
+                        shortenLabel = state.settings.shortenLongTileLabels)
                 }
                 items(state.cards, key = { "card:${it.card.id}" }) { card ->
                     PictureCardTile(card, cardActivation(vm, card), state.settings.minPressDurationMs,
-                        Modifier.width(112.dp).fillMaxHeight().scanHighlight(state.scanKey == "card:${card.card.id}"), compact = true)
+                        Modifier.width(112.dp).fillMaxHeight().scanHighlight(state.scanKey == "card:${card.card.id}"), compact = true,
+                        shortenLabel = state.settings.shortenLongTileLabels)
                 }
             }
               if (state.settings.showGridScrollArrows) AacIconButton(

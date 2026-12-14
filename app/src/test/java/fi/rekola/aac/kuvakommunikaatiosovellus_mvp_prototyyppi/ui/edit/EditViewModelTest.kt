@@ -10,6 +10,12 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.TouchInputGuard
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdHotspotCoords
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.ContentOrdering
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.FinnishInflectionSuggester
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordForms
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordFormsParser
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.AacGridLayout
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.usage.UsageUiState
+import androidx.compose.ui.unit.dp
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -43,6 +49,169 @@ class EditViewModelTest {
     }
     @After fun tearDown() { store.clear(); Dispatchers.resetMain() }
     private fun start() { vm.startSession(2); }
+
+    @Test fun `new card inflections follow latest name after exactly 350 ms of idle time`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.newContent(false); vm.updateDraft { it.withLabel("Koti") }; runCurrent()
+        advanceTimeBy(349); runCurrent()
+        assertTrue(WordFormsParser.parse(vm.uiState.value.draft!!.card!!.wordForms).inflections.isEmpty())
+        advanceTimeBy(1); runCurrent()
+        assertEquals(FinnishInflectionSuggester.suggest("koti"),
+            WordFormsParser.parse(vm.uiState.value.draft!!.card!!.wordForms).inflections)
+        vm.updateDraft { it.withLabel("Mai") }; runCurrent(); advanceTimeBy(200)
+        vm.updateDraft { it.withLabel("Maito") }; runCurrent(); advanceTimeBy(349); runCurrent()
+        assertTrue("kodin" in WordFormsParser.parse(vm.uiState.value.draft!!.card!!.wordForms).inflections)
+        advanceTimeBy(1); runCurrent()
+        assertTrue("maidon" in WordFormsParser.parse(vm.uiState.value.draft!!.card!!.wordForms).inflections)
+        assertFalse(vm.uiState.value.draft!!.hasUserManuallyEditedInflections)
+    }
+
+    @Test fun `new card immediate autosave generates forms even before debounce`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.newContent(false); vm.updateDraft { it.withLabel("Vesi") }
+        vm.saveEditor(); runCurrent()
+        assertTrue("vettä" in WordFormsParser.parse(repository.cards.value.last().card.wordForms).inflections)
+    }
+
+    @Test fun `manual inflections and deliberate empty field survive renaming and autosave`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.newContent(false); vm.updateDraft { it.withLabel("Koti") }
+        vm.setInflections("oma muoto, toinen")
+        vm.updateDraft { it.withLabel("Maito") }; runCurrent(); advanceTimeBy(400); runCurrent()
+        assertTrue(vm.uiState.value.draft!!.hasUserManuallyEditedInflections)
+        assertEquals(listOf("oma muoto", "toinen"),
+            WordFormsParser.parse(vm.uiState.value.draft!!.card!!.wordForms).inflections)
+        vm.setInflections(""); vm.updateDraft { it.withLabel("Leipä") }
+        vm.saveEditor(); runCurrent()
+        assertTrue(WordFormsParser.parse(repository.cards.value.last().card.wordForms).inflections.isEmpty())
+        vm.newContent(false); vm.setInflections(""); vm.updateDraft { it.withLabel("Koti") }
+        runCurrent(); advanceTimeBy(400); runCurrent()
+        assertTrue(WordFormsParser.parse(vm.uiState.value.draft!!.card!!.wordForms).inflections.isEmpty())
+    }
+
+    @Test fun `existing cards including missing forms are never automatically overwritten`() = runTest(dispatcher) {
+        val saved = WordFormsParser.format(WordForms("van-ha", listOf("oma muoto")))
+        repository.cards.update { rows -> rows.map { if (it.card.id == 10L)
+            it.copy(card = it.card.copy(wordForms = saved)) else it } }
+        start(); runCurrent()
+        vm.editCards(listOf(10)); runCurrent()
+        vm.updateDraft { it.withLabel("Maito") }; runCurrent(); advanceTimeBy(400); runCurrent()
+        assertEquals(saved, vm.uiState.value.draft!!.card!!.wordForms)
+        vm.saveEditor(); runCurrent()
+        assertEquals(saved, repository.cards.value.first { it.card.id == 10L }.card.wordForms)
+        vm.editCards(listOf(11)); runCurrent()
+        vm.updateDraft { it.withLabel("Koti") }; vm.saveEditor(); runCurrent()
+        assertNull(repository.cards.value.first { it.card.id == 11L }.card.wordForms)
+    }
+
+    @Test fun `suggestion buttons replace only their own field and stop automatic overwrites`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.newContent(false); vm.updateDraft { it.withLabel("Omena") }
+        vm.setInflections("oma muoto"); vm.suggestSyllables()
+        assertEquals(WordForms("O-me-na", listOf("oma muoto")),
+            WordFormsParser.parse(vm.uiState.value.draft!!.card!!.wordForms))
+        vm.suggestInflections()
+        assertEquals(WordForms("O-me-na", FinnishInflectionSuggester.suggest("omena")),
+            WordFormsParser.parse(vm.uiState.value.draft!!.card!!.wordForms))
+        vm.updateDraft { it.withLabel("Koti") }; runCurrent(); advanceTimeBy(400); runCurrent()
+        vm.saveEditor(); runCurrent()
+        assertEquals(WordForms("O-me-na", FinnishInflectionSuggester.suggest("omena")),
+            WordFormsParser.parse(repository.cards.value.last().card.wordForms))
+    }
+
+    @Test fun `new hotspots debounce independently and autosave preserves manually cleared forms`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.newVsdPage(); vm.updateDraft { it.withLabel("Sivu") }; vm.setVsdBackground("icon:home")
+        val first = vm.addHotspot(VsdHotspotCoords.Rectangle(.1f, .1f, .3f, .3f))
+        val second = vm.addHotspot(VsdHotspotCoords.Circle(.7f, .7f, .1f))
+        vm.updateHotspot(first) { it.copy(label = "Koti") }
+        vm.updateHotspot(second) { it.copy(label = "Maito") }
+        runCurrent(); advanceTimeBy(350); runCurrent()
+        assertTrue("kodin" in WordFormsParser.parse(vm.uiState.value.draft!!.hotspots.first().wordForms).inflections)
+        assertTrue("maidon" in WordFormsParser.parse(vm.uiState.value.draft!!.hotspots.last().wordForms).inflections)
+        vm.setInflections("", first)
+        vm.updateHotspot(first) { it.copy(label = "Käsi") }
+        vm.updateHotspot(second) { it.copy(label = "Leipä") }
+        vm.saveEditor(); runCurrent()
+        assertTrue(WordFormsParser.parse(repository.hotspots.value.first().wordForms).inflections.isEmpty())
+        assertTrue("leivän" in WordFormsParser.parse(repository.hotspots.value.last().wordForms).inflections)
+    }
+
+    @Test fun `hotspot support buttons preserve other field and existing hotspot forms never auto change`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.newVsdPage(); vm.updateDraft { it.withLabel("Sivu") }; vm.setVsdBackground("icon:home")
+        val id = vm.addHotspot(VsdHotspotCoords.Rectangle(.1f, .1f, .3f, .3f))
+        vm.updateHotspot(id) { it.copy(label = "Vesi") }
+        vm.setInflections("oma", id); vm.suggestSyllables(id)
+        assertEquals(WordForms("Ve-si", listOf("oma")),
+            WordFormsParser.parse(vm.uiState.value.draft!!.hotspots.single().wordForms))
+        vm.suggestInflections(id)
+        val expected = WordForms("Ve-si", FinnishInflectionSuggester.suggest("vesi"))
+        assertEquals(expected, WordFormsParser.parse(vm.uiState.value.draft!!.hotspots.single().wordForms))
+        vm.saveEditor(); runCurrent()
+        val saved = repository.hotspots.value.single()
+        vm.editFolder(saved.folderId); runCurrent()
+        vm.updateHotspot(saved.id) { it.copy(label = "Maito") }; runCurrent(); advanceTimeBy(400); runCurrent()
+        vm.saveEditor(); runCurrent()
+        assertEquals(expected, WordFormsParser.parse(repository.hotspots.value.single().wordForms))
+    }
+
+    @Test fun `batch drafts keep automatic and manual form state separate and cancelled timers cannot affect new drafts`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.newContent(false); vm.updateDraft { it.withLabel("Omena") }
+        vm.addImages(listOf("icon:home", "icon:water_drop"), separateCards = true)
+        vm.setInflections("oma"); vm.moveDraft(1); vm.updateDraft { it.withLabel("Maito") }
+        vm.saveEditor(); runCurrent()
+        assertEquals(listOf("oma"), WordFormsParser.parse(repository.cards.value.takeLast(2).first().card.wordForms).inflections)
+        assertTrue("maidon" in WordFormsParser.parse(repository.cards.value.last().card.wordForms).inflections)
+        vm.newContent(false); vm.updateDraft { it.withLabel("Koti") }; runCurrent(); advanceTimeBy(200)
+        vm.cancelEditor(); runCurrent()
+        vm.newContent(false); vm.updateDraft { it.withLabel("Vesi") }; vm.saveEditor(); runCurrent()
+        advanceTimeBy(500); runCurrent()
+        assertTrue(vm.uiState.value.drafts.isEmpty())
+        assertTrue("vettä" in WordFormsParser.parse(repository.cards.value.last().card.wordForms).inflections)
+    }
+
+    @Test fun `edit grid reads the same live settings and layout policy as usage in both orientations`() = runTest(dispatcher) {
+        start(); runCurrent()
+        for (columns in 1..5) {
+            val settings = AppSettings(portraitColumns = columns, landscapeColumns = columns + 2, shortenLongTileLabels = true)
+            repository.settings.value = settings; runCurrent()
+            val usage = UsageUiState(settings = settings)
+            assertEquals(usage.settings, vm.uiState.value.settings)
+            for (landscape in listOf(false, true)) {
+                val width = if (landscape) 800.dp else 360.dp
+                val editing = AacGridLayout(vm.uiState.value.settings, landscape, width)
+                val using = AacGridLayout(usage.settings, landscape, width)
+                assertEquals(if (landscape) columns + 2 else columns, editing.columns)
+                assertEquals(using.columns, editing.columns)
+                assertEquals(using.tileWidth, editing.tileWidth)
+                assertTrue(editing.tileWidth >= 48.dp)
+            }
+        }
+    }
+
+    @Test fun `drag reorder moves across several cards and VSD folders and persists sequential sort orders`() = runTest(dispatcher) {
+        repository.cards.update { rows -> rows + listOf(
+            rows.first().copy(card = rows.first().card.copy(id = 13, sortOrder = 2)),
+            rows.first().copy(card = rows.first().card.copy(id = 14, sortOrder = 3))) }
+        repository.folders.update { rows -> rows + listOf(
+            rows.last().copy(folder = rows.last().folder.copy(id = 4, sortOrder = 1, pageType = "VSD")),
+            rows.last().copy(folder = rows.last().folder.copy(id = 5, sortOrder = 2))) }
+        start(); runCurrent(); vm.toggleArranging()
+        vm.reorderContent(10, 14, false); runCurrent()
+        assertEquals(listOf(11L, 13L, 14L, 10L), vm.uiState.value.cards.map { it.card.id })
+        assertEquals(listOf(0, 1, 2, 3), vm.uiState.value.cards.map { it.card.sortOrder })
+        vm.reorderContent(5, 3, true); runCurrent()
+        assertEquals(listOf(5L, 3L, 4L), vm.uiState.value.folders.map { it.folder.id })
+        assertEquals(listOf(0, 1, 2), vm.uiState.value.folders.map { it.folder.sortOrder })
+        vm.exit {}; runCurrent(); start(); runCurrent()
+        assertEquals(listOf(11L, 13L, 14L, 10L), vm.uiState.value.cards.map { it.card.id })
+        assertEquals(listOf(5L, 3L, 4L), vm.uiState.value.folders.map { it.folder.id })
+        vm.reorderContent(10, 3, false); runCurrent()
+        assertNotNull(vm.uiState.value.errorMessage)
+        assertEquals(listOf(11L, 13L, 14L, 10L), vm.uiState.value.cards.map { it.card.id })
+    }
 
     @Test fun `ordering cards and folders persists through reopening edit session`() = runTest(dispatcher) {
         start(); runCurrent()
@@ -601,10 +770,16 @@ private class FakeEditRepository : EditRepository {
         delete(paths)
     }
     override suspend fun moveContent(parentId: Long, id: Long, folder: Boolean, delta: Int) {
+        persistOrder(parentId, folder) { ContentOrdering.move(it, id, delta) }
+    }
+    override suspend fun reorderContent(parentId: Long, id: Long, targetId: Long, folder: Boolean) {
+        persistOrder(parentId, folder) { ContentOrdering.moveTo(it, id, targetId) }
+    }
+    private suspend fun persistOrder(parentId: Long, folder: Boolean, order: (List<Long>) -> List<Long>) {
         val ids = if (folder) observeChildren(parentId).first().map { it.folder.id }
             else cards.value.filter { it.card.folderId == parentId && !it.card.isDeleted }
                 .sortedWith(compareBy({ it.card.sortOrder }, { it.card.id })).map { it.card.id }
-        val positions = ContentOrdering.move(ids, id, delta).withIndex().associate { it.value to it.index }
+        val positions = order(ids).withIndex().associate { it.value to it.index }
         if (folder) folders.update { rows -> rows.map { row -> positions[row.folder.id]?.let {
             row.copy(folder = row.folder.copy(sortOrder = it))
         } ?: row } }

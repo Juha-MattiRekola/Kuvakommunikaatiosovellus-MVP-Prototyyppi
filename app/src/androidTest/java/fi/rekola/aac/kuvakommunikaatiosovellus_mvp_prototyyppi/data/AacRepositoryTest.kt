@@ -95,6 +95,31 @@ class AacRepositoryTest {
     }
 
     @Test
+    fun dragOrderingMovesToTargetAtomicallyAndExportsTheSameOrder() = runBlocking {
+        repository.initialize()
+        val before = repository.observeFolderCards(2).first()
+        val source = before.first().card.id
+        val target = before.last().card.id
+        repository.reorderContent(2, source, target, false)
+        val expected = before.drop(1).map { it.card.id } + source
+        val saved = repository.observeFolderCards(2).first()
+        assertEquals(expected, saved.map { it.card.id })
+        assertEquals(saved.indices.toList(), saved.map { it.card.sortOrder })
+        assertEquals(expected, repository.exportContents().cards.filter { it.folderId == 2L }
+            .sortedBy { it.sortOrder }.map { it.id })
+        val snapshot = repository.exportContents()
+        try {
+            repository.reorderContent(2, source, Long.MAX_VALUE, false)
+            fail("Puuttuva kohde hyväksyttiin.")
+        } catch (_: IllegalArgumentException) {
+            assertEquals(snapshot, repository.exportContents())
+        }
+        val folders = repository.observeChildren(1).first()
+        repository.reorderContent(1, folders.last().folder.id, folders.first().folder.id, true)
+        assertEquals(folders.last().folder.id, repository.observeChildren(1).first().first().folder.id)
+    }
+
+    @Test
     fun libraryDeletionProtectsSharedAndUndoableImagesAndVsdBackgrounds() = runBlocking {
         repository.initialize()
         val path = "images/library-shared.jpg"

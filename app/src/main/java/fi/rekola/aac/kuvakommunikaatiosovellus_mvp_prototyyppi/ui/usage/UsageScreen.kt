@@ -10,6 +10,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -25,6 +28,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -37,6 +42,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
@@ -48,6 +55,8 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.FolderWithImages
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.ScanMethod
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.ScanCommand
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.vsd.VsdUsageView
@@ -145,20 +154,20 @@ fun UsageScreen(
                     state.enlargedCard?.let { card ->
                         // Visuaalinen palaute ei peitä ruudukon kosketuksia eikä siirrä apuvälineen kohdistusta.
                         Box(
-                            Modifier.align(Alignment.Center).widthIn(max = 280.dp).fillMaxWidth(.65f)
+                            Modifier.align(Alignment.Center).widthIn(max = 360.dp).fillMaxWidth(.85f)
+                                .fillMaxHeight(.9f)
                                 .shadow(12.dp, MaterialTheme.shapes.large)
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.shapes.large)
                                 .clearAndSetSemantics { },
                         ) {
-                            Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                if (state.enlargedThumbnail != null) VsdMessageThumbnail(
-                                    state.enlargedThumbnail, Modifier.fillMaxWidth().height(160.dp))
-                                else AacImage(card.images, Modifier.heightIn(max = 160.dp))
-                                Text(
-                                    if (state.showSyllables)
-                                        state.wordForms.syllables.ifBlank { card.card.label } else card.card.label,
-                                    style = MaterialTheme.typography.headlineSmall,
-                                )
+                            Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    val image = Modifier.size(minOf(maxWidth, maxHeight))
+                                    if (state.enlargedThumbnail != null) VsdMessageThumbnail(state.enlargedThumbnail, image)
+                                    else AacImage(card.images, image)
+                                }
+                                PassiveFeedbackText(card.card.label, state.wordForms.syllables.takeIf { state.showSyllables },
+                                    Modifier.weight(1f).fillMaxWidth())
                             }
                         }
                     }
@@ -186,6 +195,32 @@ fun UsageScreen(
     }
     if (categories && !scanning) ModalBottomSheet(onDismissRequest = { viewModel.showCategories(false) }) {
         CategoryPicker(state, viewModel, onRequestEdit, Modifier.fillMaxWidth().weight(1f, fill = false))
+    }
+}
+
+@Composable
+private fun PassiveFeedbackText(label: String, syllables: String?, modifier: Modifier) {
+    var overflow by remember(label, syllables) { mutableIntStateOf(0) }
+    val offset = remember(label, syllables) { Animatable(0f) }
+    LaunchedEffect(overflow, label, syllables) {
+        offset.snapTo(0f)
+        if (overflow > 0) {
+            delay(300)
+            offset.animateTo(overflow.toFloat(), tween(1000, easing = LinearEasing))
+        }
+    }
+    // Measure the full text without a touch-scrolling layer: new grid selections still pass through.
+    Layout(modifier = modifier.clipToBounds(), content = {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(label, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+            if (!syllables.isNullOrBlank()) Text(syllables,
+                style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+        }
+    }) { measurables, constraints ->
+        val text = measurables.single().measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+        val height = constraints.constrainHeight(text.height)
+        overflow = (text.height - height).coerceAtLeast(0)
+        layout(constraints.maxWidth, height) { text.placeRelative(0, -offset.value.roundToInt()) }
     }
 }
 
@@ -218,7 +253,8 @@ private fun CategoryPicker(state: UsageUiState, viewModel: UsageViewModel, onReq
             items(state.allFolders, key = { it.folder.id }) { folder ->
                 FolderTile(folder, folderActivation(viewModel, folder) { viewModel.showCategories(false) },
                     state.settings.minPressDurationMs,
-                    Modifier.height(190.dp).scanHighlight(state.scanKey == "category:${folder.folder.id}"))
+                    Modifier.height(190.dp).scanHighlight(state.scanKey == "category:${folder.folder.id}"),
+                    shortenLabel = state.settings.shortenLongTileLabels)
             }
         }
         if (scanning && state.settings.scanMethod == ScanMethod.MANUAL && state.settings.scanShowManualControls)
@@ -302,9 +338,8 @@ private fun CommunicationGrid(
         }
         val scope = rememberCoroutineScope()
         BoxWithConstraints(modifier.fillMaxWidth()) {
-            val requestedColumns = if (landscape) state.settings.landscapeColumns else state.settings.portraitColumns
-            val count = requestedColumns.coerceAtMost(((maxWidth.value - 16) / 80).toInt().coerceAtLeast(1))
-            val width = ((maxWidth - 16.dp) / count - 8.dp).coerceAtLeast(72.dp)
+            val layout = AacGridLayout(state.settings, landscape, maxWidth)
+            val count = layout.columns
             val arrows: @Composable () -> Unit = {
                 AacIconButton(
                     if (landscape) "Selaa kuvia vasemmalle" else "Selaa kuvia ylöspäin",
@@ -326,15 +361,13 @@ private fun CommunicationGrid(
                 val content: LazyGridScope.() -> Unit = {
                     items(state.folders, key = { "folder:${it.folder.id}" }) { folder ->
                         FolderTile(folder, folderActivation(vm, folder), state.settings.minPressDurationMs,
-                            (if (landscape) Modifier.width(width).fillMaxHeight()
-                            else Modifier.fillMaxWidth().heightIn(min = 144.dp).aspectRatio(.72f))
-                                .scanHighlight(state.scanKey == "folder:${folder.folder.id}"))
+                            layout.tileModifier().scanHighlight(state.scanKey == "folder:${folder.folder.id}"),
+                            shortenLabel = state.settings.shortenLongTileLabels)
                     }
                     items(state.cards, key = { "card:${it.card.id}" }) { card ->
                         PictureCardTile(card, cardActivation(vm, card), state.settings.minPressDurationMs,
-                            (if (landscape) Modifier.width(width).fillMaxHeight()
-                            else Modifier.fillMaxWidth().heightIn(min = 144.dp).aspectRatio(.72f))
-                                .scanHighlight(state.scanKey == "card:${card.card.id}"))
+                            layout.tileModifier().scanHighlight(state.scanKey == "card:${card.card.id}"),
+                            shortenLabel = state.settings.shortenLongTileLabels)
                     }
                 }
                 if (landscape) Row(Modifier.weight(1f).fillMaxWidth()) {
@@ -417,7 +450,7 @@ private fun NavigationBar(state: UsageUiState, vm: UsageViewModel, vertical: Boo
         if (vertical) {
             val scroll = rememberScrollState()
             val scope = rememberCoroutineScope()
-            Column(Modifier.width(120.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.width(AacNavigationRailWidth).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (state.settings.showGridScrollArrows) AacIconButton(
                     "Selaa ydinsanoja ylöspäin", Icons.Default.KeyboardArrowUp, scroll.canScrollBackward,
                 ) { scope.launch { scroll.animateScrollBy(-scroll.viewportSize.toFloat()) } }

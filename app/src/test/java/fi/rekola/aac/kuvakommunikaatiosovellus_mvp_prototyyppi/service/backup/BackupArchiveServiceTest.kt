@@ -56,6 +56,7 @@ class BackupArchiveServiceTest {
         keepScreenOnUntilHour = 22, keepScreenOnUntilMinute = 17, scanModeEnabled = true, scanIntervalMs = 1234,
         scanMethod = ScanMethod.MANUAL, scanIncludeNavigation = false, scanShowManualControls = false,
         syllableLimitFirstThree = true,
+        shortenLongTileLabels = true,
     )
 
     private class MemoryDatabase(var contents: BackupContents) : BackupRepository {
@@ -212,6 +213,27 @@ class BackupArchiveServiceTest {
             BackupJson.decodeSettings(json.toString())
             fail("Puuttuva asetus hyväksyttiin.")
         } catch (_: org.json.JSONException) { }
+    }
+
+    @Test fun legacyZipWithoutLabelShorteningRestoresDefaultFalse() = runTest {
+        val fixture = Fixture(this)
+        fixture.populate()
+        val entries = unzip(fixture.export())
+        assertTrue(JSONObject(entries.getValue("settings.json").decodeToString()).getBoolean("shortenLongTileLabels"))
+        val legacySettings = JSONObject(entries.getValue("settings.json").decodeToString()).apply {
+            remove("shortenLongTileLabels")
+        }
+        fixture.service.restoreArchive(ByteArrayInputStream(archive(entries +
+            ("settings.json" to legacySettings.toString().toByteArray()))))
+        assertFalse(fixture.settings.settings.first().shortenLongTileLabels)
+        assertEquals(expectedSettings.copy(shortenLongTileLabels = false), fixture.settings.settings.first())
+    }
+
+    @Test fun labelShorteningRejectsWrongJsonType() {
+        for (invalid in listOf("true", 1, JSONObject.NULL)) {
+            val settings = JSONObject(BackupJson.encodeSettings(expectedSettings)).put("shortenLongTileLabels", invalid)
+            assertThrows(IllegalArgumentException::class.java) { BackupJson.decodeSettings(settings.toString()) }
+        }
     }
 
     @Test fun practiceLimitAndChangedSiblingOrdersSurviveZipRestore() = runTest {

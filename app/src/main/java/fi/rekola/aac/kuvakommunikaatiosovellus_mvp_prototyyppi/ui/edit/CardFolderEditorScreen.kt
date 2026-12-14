@@ -39,8 +39,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordForms
-import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordFormsParser
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.NamedImage
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.SymbolSuggestionEngine
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.*
@@ -193,6 +191,9 @@ fun CardFolderEditorScreen(
                 if (state.drafts.size > 1) IconButton({ input.dismiss(); vm.moveDraft(1) }, Modifier.size(56.dp),
                     enabled = state.draftIndex < state.drafts.lastIndex && !blocked) { Icon(Icons.Default.ChevronRight, "Seuraava kuvakortti") }
             }
+            draft.selectedImage?.let {
+                RotateImageButton(it.imagePath, !blocked, vm, storage, vm::rotateSelectedImage)
+            }
             state.errorMessage?.let {
                 Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
             }
@@ -240,9 +241,6 @@ fun CardFolderEditorScreen(
             }
             if (draft.images.isNotEmpty()) {
                 ImageSelector(draft, !blocked, vm::selectImage)
-                draft.selectedImage?.let {
-                    RotateImageButton(it.imagePath, !blocked, vm, storage, vm::rotateSelectedImage)
-                }
                 EditButton("Poista kuva", Icons.Default.Delete, !blocked, Modifier.fillMaxWidth()) {
                     vm.removeSelectedImage()
                 }
@@ -274,7 +272,11 @@ fun CardFolderEditorScreen(
                 ValueSlider("Sävelkorkeus", card.speechPitch, .5f..2f, !blocked) { value ->
                     vm.updateDraft { d -> d.copy(card = card.copy(speechPitch = value)) }
                 }
-                key(state.draftIndex) { WordFormFields(draft, vm, !blocked, input) }
+                key(state.draftIndex) {
+                    WordFormFields(card.wordForms, draft.label, !blocked, input,
+                        { vm.setSyllables(it) }, { vm.setInflections(it) },
+                        { vm.suggestSyllables() }, { vm.suggestInflections() }, { vm.clearWordForms() })
+                }
             }
             HorizontalDivider()
             Text("Äänivastine", style = MaterialTheme.typography.titleLarge)
@@ -509,40 +511,6 @@ internal fun ColorPalette(label: String, value: Int, enabled: Boolean, choose: (
             }
         }
     }
-}
-
-@Composable
-private fun WordFormFields(draft: ContentDraft, vm: EditViewModel, enabled: Boolean, input: EditorInput) {
-    val forms = remember(draft.card?.wordForms) {
-        try { WordFormsParser.parse(draft.card?.wordForms) }
-        catch (error: IllegalArgumentException) { null }
-    }
-    if (forms == null) {
-        Text("Sanamuotojen rakenne on virheellinen.", color = MaterialTheme.colorScheme.error)
-        EditButton("Tyhjennä sanamuodot", Icons.Default.Delete, enabled) {
-            vm.updateDraft { it.copy(card = it.card?.copy(wordForms = null)) }
-        }
-        return
-    }
-    fun change(value: WordForms) = vm.updateDraft {
-        it.copy(card = it.card?.copy(wordForms = WordFormsParser.format(value)))
-    }
-    OutlinedTextField(forms.syllables, { change(forms.copy(syllables = it)) },
-        Modifier.fillMaxWidth().then(input.fieldModifier()), singleLine = true,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = input.keyboardActions,
-        enabled = enabled, label = { Text("Tavutus (esimerkiksi ve-si)") })
-    var inflections by remember { mutableStateOf(forms.inflections.joinToString(", ")) }
-    LaunchedEffect(forms.inflections) {
-        if (inflections.split(',').map(String::trim).filter(String::isNotBlank) != forms.inflections)
-            inflections = forms.inflections.joinToString(", ")
-    }
-    OutlinedTextField(inflections, {
-        inflections = it
-        change(forms.copy(inflections = it.split(',').map(String::trim).filter(String::isNotEmpty)))
-    }, Modifier.fillMaxWidth().then(input.fieldModifier()), enabled = enabled, singleLine = true,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = input.keyboardActions,
-        label = { Text("Taivutusmuodot pilkulla erotettuina") })
-    WordSuggestionButtons(draft.label, forms, enabled, ::change)
 }
 
 private fun timestamp(ms: Long): String = "%d:%02d.%01d".format(ms / 60_000, ms / 1000 % 60, ms / 100 % 10)

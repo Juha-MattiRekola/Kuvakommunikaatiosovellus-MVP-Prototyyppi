@@ -16,6 +16,8 @@ data class ContentDraft(
     val selectedImageIndex: Int = 0,
     val hotspots: List<VsdHotspotEntity> = emptyList(),
     val hotspotUndo: List<List<VsdHotspotEntity>> = emptyList(),
+    val hasUserManuallyEditedInflections: Boolean = false,
+    val manuallyEditedHotspotInflections: Set<Long> = emptySet(),
 ) {
     init { require((card == null) != (folder == null)) }
     val label: String get() = card?.label ?: checkNotNull(folder).title

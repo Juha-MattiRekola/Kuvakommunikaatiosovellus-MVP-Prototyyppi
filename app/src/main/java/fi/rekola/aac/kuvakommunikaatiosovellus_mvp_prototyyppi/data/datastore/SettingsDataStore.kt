@@ -60,6 +60,7 @@ class SettingsDataStore(private val dataStore: DataStore<Preferences>) {
             if (practiceCounts != null) preferences[Keys.syllablePracticeCounts] = practiceCounts
             preferences[Keys.portraitColumns] = settings.portraitColumns
             preferences[Keys.landscapeColumns] = settings.landscapeColumns
+            preferences[Keys.shortenLongTileLabels] = settings.shortenLongTileLabels
             preferences[Keys.showMessageBar] = settings.showMessageBar
             preferences[Keys.showMessageBarArrows] = settings.showMessageBarArrows
             preferences[Keys.navBarPosition] = settings.navBarPosition.name
@@ -93,6 +94,7 @@ class SettingsDataStore(private val dataStore: DataStore<Preferences>) {
         return AppSettings(
             portraitColumns = preferences[Keys.portraitColumns] ?: defaults.portraitColumns,
             landscapeColumns = preferences[Keys.landscapeColumns] ?: defaults.landscapeColumns,
+            shortenLongTileLabels = preferences[Keys.shortenLongTileLabels] ?: defaults.shortenLongTileLabels,
             showMessageBar = preferences[Keys.showMessageBar] ?: defaults.showMessageBar,
             showMessageBarArrows = preferences[Keys.showMessageBarArrows] ?: defaults.showMessageBarArrows,
             navBarPosition = preferences[Keys.navBarPosition]?.let { enumValueOf<NavBarPosition>(it) }
@@ -128,6 +130,7 @@ class SettingsDataStore(private val dataStore: DataStore<Preferences>) {
     private object Keys {
         val portraitColumns = intPreferencesKey("portrait_columns")
         val landscapeColumns = intPreferencesKey("landscape_columns")
+        val shortenLongTileLabels = booleanPreferencesKey("shorten_long_tile_labels")
         val showMessageBar = booleanPreferencesKey("show_message_bar")
         val showMessageBarArrows = booleanPreferencesKey("show_message_bar_arrows")
         val navBarPosition = stringPreferencesKey("nav_bar_position")

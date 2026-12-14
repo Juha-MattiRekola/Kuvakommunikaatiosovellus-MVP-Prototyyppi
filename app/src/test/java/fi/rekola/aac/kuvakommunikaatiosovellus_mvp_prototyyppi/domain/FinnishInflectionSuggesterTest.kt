@@ -67,10 +67,63 @@ class FinnishInflectionSuggesterTest {
     }
 
     @Test
-    fun doesNotBlindlyGuessUnknownVerbsOrComplicatedNounsOrPhrases() {
-        listOf("", "  ", "a", "xyz", "42", "haluan vettä", "syödä!", "puhua", "palata",
-            "kävellä", "purra", "panna", "juosta", "vene", "meri", "pankki", "osoite",
+    fun rejectsEmptyNonWordsAndPhrases() {
+        listOf("", "  ", "a", "xzz", "42", "haluan vettä", "syödä!",
         ).forEach { assertTrue(it, FinnishInflectionSuggester.suggest(it).isEmpty()) }
+    }
+
+    @Test fun expandedEverydayVocabularyIncludesGradationVerbsAndAdjectives() {
+        mapOf(
+            "koti" to listOf("kodin", "kotia", "kotiin"),
+            "maito" to listOf("maidon", "maitoa", "maidolle"),
+            "vesi" to listOf("veden", "vettä", "veteen"),
+            "käsi" to listOf("käden", "kättä", "kädelle"),
+            "ruoka" to listOf("ruoan", "ruokaa", "ruoalle"),
+            "leipä" to listOf("leivän", "leipää", "leivälle"),
+            "sukka" to listOf("sukan", "sukkaa", "sukalle"),
+            "kenkä" to listOf("kengän", "kenkää", "kengälle"),
+            "paita" to listOf("paidan", "paitaa", "paidalle"),
+            "sänky" to listOf("sängyn", "sänkyä", "sängylle"),
+            "opettaja" to listOf("opettajan", "opettajaa", "opettajalle"),
+            "puhua" to listOf("puhun", "puhuu", "puhutaan"),
+            "odottaa" to listOf("odotan", "odottaa", "odotetaan"),
+            "pieni" to listOf("pienen", "pientä", "pienelle"),
+            "hyvä" to listOf("hyvän", "hyvää", "parempi"),
+            "märkä" to listOf("märän", "märkää", "märälle"),
+        ).forEach { (word, expected) ->
+            assertTrue("$word: ${FinnishInflectionSuggester.suggest(word)}",
+                FinnishInflectionSuggester.suggest(word).containsAll(expected))
+        }
+        listOf("koulu", "jalka", "kukka", "äiti", "isä", "kirja", "pallo", "auto", "bussi",
+            "vessa", "mehu", "lelu", "koira", "kissa", "puhelin", "kaveri").forEach {
+            assertTrue(it, FinnishInflectionSuggester.suggest(it).size >= 3)
+        }
+    }
+
+    @Test fun unknownStemsUseNounClassesAndVowelHarmony() {
+        mapOf(
+            "möpönen" to listOf("möpösen", "möpöstä", "möpöselle"),
+            "mupanen" to listOf("mupasen", "mupasta", "mupaselle"),
+            "mupus" to listOf("mupuksen", "mupusta", "mupukselle"),
+            "möpys" to listOf("möpyksen", "möpystä", "möpykselle"),
+            "mupos" to listOf("mupoksen", "muposta", "mupokselle"),
+            "möpös" to listOf("möpöksen", "möpöstä", "möpökselle"),
+            "mupuus" to listOf("mupuuden", "mupuutta", "mupuudelle"),
+            "möpöys" to listOf("möpöyden", "möpöyttä", "möpöydelle"),
+            "mupin" to listOf("mupimen", "mupinta", "mupimelle"),
+            "mepi" to listOf("mepin", "mepiä", "mepille", "mepiin"),
+            "möpö" to listOf("möpön", "möpöä", "möpölle", "möpöön"),
+            "moppa" to listOf("mopan", "moppaa", "mopalle", "moppaan"),
+        ).forEach { (word, expected) -> assertEquals(word, expected, FinnishInflectionSuggester.suggest(word)) }
+    }
+
+    @Test fun unknownInfinitivesUsePersonalFormsInsteadOfNounSuffixes() {
+        mapOf(
+            "mupua" to listOf("mupun", "muput", "mupuu", "mupumme", "muputte", "mupuvat"),
+            "möpyä" to listOf("möpyn", "möpyt", "möpyy", "möpymme", "möpytte", "möpyvät"),
+            "mupata" to listOf("mupaan", "mupaat", "mupaa", "mupaamme", "mupaatte", "mupaavat"),
+            "möpätä" to listOf("möpään", "möpäät", "möpää", "möpäämme", "möpäätte", "möpäävät"),
+        ).forEach { (word, expected) -> assertEquals(word, expected, FinnishInflectionSuggester.suggest(word)) }
     }
 
     @Test

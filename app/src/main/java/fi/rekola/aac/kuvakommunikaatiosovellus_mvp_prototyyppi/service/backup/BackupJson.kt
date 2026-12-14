@@ -122,6 +122,7 @@ internal object BackupJson {
 
     fun encodeSettings(s: AppSettings): String = obj(
         "portraitColumns" to s.portraitColumns, "landscapeColumns" to s.landscapeColumns,
+        "shortenLongTileLabels" to s.shortenLongTileLabels,
         "showMessageBar" to s.showMessageBar, "showMessageBarArrows" to s.showMessageBarArrows,
         "navBarPosition" to s.navBarPosition.name, "showGridScrollArrows" to s.showGridScrollArrows,
         "minPressDurationMs" to s.minPressDurationMs, "doubleTapBlockMs" to s.doubleTapBlockMs,
@@ -141,6 +142,7 @@ internal object BackupJson {
     fun decodeSettings(text: String): AppSettings = parseObject(text).run {
         AppSettings(
             portraitColumns = int("portraitColumns"), landscapeColumns = int("landscapeColumns"),
+            shortenLongTileLabels = if (has("shortenLongTileLabels")) bool("shortenLongTileLabels") else false,
             showMessageBar = bool("showMessageBar"), showMessageBarArrows = bool("showMessageBarArrows"),
             navBarPosition = enumValueOf(string("navBarPosition")), showGridScrollArrows = bool("showGridScrollArrows"),
             minPressDurationMs = long("minPressDurationMs"), doubleTapBlockMs = long("doubleTapBlockMs"),

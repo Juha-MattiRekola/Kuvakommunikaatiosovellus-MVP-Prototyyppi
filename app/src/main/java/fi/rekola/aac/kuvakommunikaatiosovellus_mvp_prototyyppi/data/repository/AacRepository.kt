@@ -45,12 +45,18 @@ class AacRepository(
 
     override fun observeImageReferences() = seededFlow { images.observeImageReferences() }
 
-    override suspend fun moveContent(parentId: Long, id: Long, folder: Boolean, delta: Int) = transaction {
+    override suspend fun moveContent(parentId: Long, id: Long, folder: Boolean, delta: Int) =
+        persistOrder(parentId, folder) { ContentOrdering.move(it, id, delta) }
+
+    override suspend fun reorderContent(parentId: Long, id: Long, targetId: Long, folder: Boolean) =
+        persistOrder(parentId, folder) { ContentOrdering.moveTo(it, id, targetId) }
+
+    private suspend fun persistOrder(parentId: Long, folder: Boolean, order: (List<Long>) -> List<Long>) = transaction {
         requireActiveFolder(parentId)
         val ids = if (folder) folders.orderedChildren(parentId).map { it.id }
             else cards.orderedCards(parentId).map { it.id }
-        ContentOrdering.move(ids, id, delta).forEachIndexed { order, itemId ->
-            val changed = if (folder) folders.updateSortOrder(itemId, order) else cards.updateSortOrder(itemId, order)
+        order(ids).forEachIndexed { index, itemId ->
+            val changed = if (folder) folders.updateSortOrder(itemId, index) else cards.updateSortOrder(itemId, index)
             check(changed == 1) { "Järjestyksen tallentaminen epäonnistui." }
         }
     }

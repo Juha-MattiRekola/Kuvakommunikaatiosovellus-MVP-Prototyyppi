@@ -2,6 +2,8 @@ package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.usage
 
 import android.content.res.Configuration
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -27,6 +29,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.AacImage
@@ -69,6 +73,20 @@ internal fun MessageBar(state: UsageUiState, viewModel: UsageViewModel, onReques
     val density = LocalDensity.current
     val presentation = state.messagePresentation
     val itemWidth = if (presentation) 164.dp else 104.dp
+    val imageSize = if (presentation) 76.dp else if (landscape) 36.dp else 48.dp
+    val labelStyle = if (presentation) MaterialTheme.typography.titleLarge
+        else if (landscape) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium
+    val measurer = rememberTextMeasurer()
+    val labelWidth = with(density) { (itemWidth - 12.dp).roundToPx() }
+    val labels = state.messageItems.map { it.card.card.label }
+    val labelHeight = remember(labels, labelStyle, labelWidth, measurer) {
+        labels.maxOfOrNull {
+            measurer.measure(it, labelStyle, constraints = Constraints(maxWidth = labelWidth)).size.height
+        } ?: 0
+    }
+    val contentHeight = maxOf(if (presentation) 172.dp else if (landscape) 84.dp else 112.dp,
+        imageSize + with(density) { labelHeight.toDp() } + 24.dp)
+        .coerceAtMost((LocalConfiguration.current.screenHeightDp.dp * .45f).coerceAtLeast(112.dp))
     val scrollByCard: (Int) -> Unit = { direction ->
         scope.launch {
             val step = if (state.isMessageFlipped) -direction else direction
@@ -101,7 +119,7 @@ internal fun MessageBar(state: UsageUiState, viewModel: UsageViewModel, onReques
                 if (state.isMessageFlipped) scroll.canScrollForward else scroll.canScrollBackward,
             ) { scrollByCard(-1) }
             Box(
-                Modifier.weight(1f).height(if (presentation) 172.dp else if (landscape) 84.dp else 112.dp)
+                Modifier.weight(1f).height(contentHeight)
                     .scanHighlight(state.scanKey == "sentence")
                     .clickable(enabled = state.messageBarCards.isNotEmpty(), onClickLabel = "Toista koko lause") {
                         viewModel.speakSentence()
@@ -128,13 +146,12 @@ internal fun MessageBar(state: UsageUiState, viewModel: UsageViewModel, onReques
                             shape = RoundedCornerShape(12.dp),
                             border = androidx.compose.foundation.BorderStroke(if (active) 4.dp else 1.dp,
                                 if (active) Color(0xFF0D2B52) else Color(0xFF757575))) {
-                        Column(Modifier.width(itemWidth).padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            val imageModifier = Modifier.size(if (presentation) 76.dp else if (landscape) 36.dp else 48.dp)
+                        Column(Modifier.width(itemWidth).fillMaxHeight().padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            val imageModifier = Modifier.requiredSize(imageSize)
                             if (item.thumbnail != null) VsdMessageThumbnail(item.thumbnail, imageModifier)
                             else AacImage(card.images, imageModifier)
-                            Text(card.card.label, maxLines = 2, textAlign = TextAlign.Center,
-                                style = if (presentation) MaterialTheme.typography.titleLarge
-                                    else if (landscape) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium)
+                            Text(card.card.label, Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                                textAlign = TextAlign.Center, softWrap = true, style = labelStyle)
                         }
                         }
                     }

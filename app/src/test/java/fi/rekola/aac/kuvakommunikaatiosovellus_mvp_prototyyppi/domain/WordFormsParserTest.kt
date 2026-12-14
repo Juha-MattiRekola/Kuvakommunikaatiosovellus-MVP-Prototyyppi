@@ -9,6 +9,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WordFormsParserTest {
+    @Test fun editingOneSupportFieldPreservesTheOtherAndLegacyShape() {
+        val original = WordForms("o-me-na", listOf("omenan", "omenaa", "omenalle"))
+        val raw = WordFormsParser.format(original)
+        val syllablesChanged = WordFormsParser.parse(raw).copy(syllables = "oma-tavutus")
+        assertEquals(original.inflections, WordFormsParser.parse(WordFormsParser.format(syllablesChanged)).inflections)
+        val formsChanged = WordFormsParser.parse(raw).copy(inflections = listOf("oma muoto", "äitiä"))
+        assertEquals("o-me-na", WordFormsParser.parse(WordFormsParser.format(formsChanged)).syllables)
+        assertEquals(formsChanged, WordFormsParser.parse(WordFormsParser.format(formsChanged)))
+        assertEquals("""{"syllables":"o-me-na","inflections":["omenan","omenaa","omenalle"]}""", raw)
+        assertEquals(WordForms("o-me-na"), WordFormsParser.parse(
+            WordFormsParser.format(original.copy(inflections = emptyList()))))
+    }
+
     @Test
     fun readsEveryStarterCardAndRoundTripsWithoutChangingFinnishCharacters() {
         StarterVocabulary.cards.forEach { card ->

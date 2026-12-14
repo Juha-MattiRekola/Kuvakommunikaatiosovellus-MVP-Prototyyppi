@@ -196,6 +196,11 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
             SettingSwitch("Näytä viestipalkki", settings.showMessageBar, state.canEdit) { value ->
                 viewModel.changeSettings { it.copy(showMessageBar = value) }
             }
+            SettingSwitch("Lyhennä pitkät nimet ruudukossa", settings.shortenLongTileLabels, state.canEdit) { value ->
+                viewModel.changeSettings { it.copy(shortenLongTileLabels = value) }
+            }
+            Text("Pitkät tekstit katkaistaan yhdellä rivillä (...), jotta kuvakorttien, kansioiden ja tilannekuvien " +
+                "kuvat pysyvät suurina. Viestipalkissa ja suurennetussa näkymässä teksti näkyy aina kokonaan.")
             SettingSwitch("Näytä viestipalkin nuolipainikkeet", settings.showMessageBarArrows, state.canEdit) { value ->
                 viewModel.changeSettings { it.copy(showMessageBarArrows = value) }
             }
