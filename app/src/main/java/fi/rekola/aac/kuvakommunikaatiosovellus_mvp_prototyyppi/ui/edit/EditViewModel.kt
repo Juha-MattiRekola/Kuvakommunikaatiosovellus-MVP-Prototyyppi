@@ -24,6 +24,8 @@ class EditViewModel(
     private val purgeDeleted: suspend () -> Unit,
     private val deleteFiles: suspend (Set<String>) -> Unit,
     private val inputGuard: TouchInputGuard = TouchInputGuard(),
+    private val listLibraryImages: suspend () -> List<String> = { error("Kuvakirjastoa ei ole yhdistetty.") },
+    private val deleteLibraryFiles: suspend (Set<String>) -> Unit = deleteFiles,
 ) : ViewModel() {
     private val state = MutableStateFlow(EditUiState())
     val uiState = state.asStateFlow()
@@ -34,6 +36,10 @@ class EditViewModel(
     private var nextHotspotId = -1L
 
     init {
+        viewModelScope.launch {
+            repository.observeImageReferences().catch { report("Kuvien käyttökohteiden lukeminen epäonnistui.", it) }
+                .collect { references -> state.update { it.copy(imageReferences = references) } }
+        }
         viewModelScope.launch {
             repository.observeActiveFolders().catch { report("Kansioiden lukeminen epäonnistui.", it) }
                 .collect { folders -> state.update { it.copy(allFolders = folders) } }
@@ -50,7 +56,8 @@ class EditViewModel(
             folderId.collectLatest { id ->
                 combine(repository.observeFolder(id), repository.observeChildren(id),
                     repository.observeFolderCards(id), repository.observeCoreWords()) { folder, folders, cards, core ->
-                    Triple(folder, folders, (cards + core.filter { it.card.folderId == id }).sortedBy { it.card.sortOrder })
+                    Triple(folder, folders, (cards + core.filter { it.card.folderId == id })
+                        .sortedWith(compareBy({ it.card.sortOrder }, { it.card.id })))
                 }.catch { report("Kansion lukeminen epäonnistui.", it) }.collect { (folder, folders, cards) ->
                     state.update { it.copy(currentFolder = folder, folders = folders, cards = cards, loading = false) }
                 }
@@ -77,7 +84,7 @@ class EditViewModel(
         state.update {
             it.copy(drafts = emptyList(), draftIndex = 0, pendingImages = emptyList(),
                 undoCount = 0, selectedFolders = emptySet(), selectedCards = emptySet(),
-                selectionMode = false, errorMessage = null)
+                selectionMode = false, arranging = false, libraryImages = emptyList(), errorMessage = null)
         }
         navigate(StarterVocabulary.ROOT_ID, emptyList())
     }
@@ -116,6 +123,40 @@ class EditViewModel(
         it.copy(selectionMode = false, selectedCards = emptySet(), selectedFolders = emptySet())
     }
 
+    fun toggleArranging() {
+        if (!state.value.busy) state.update { it.copy(arranging = !it.arranging) }
+    }
+
+    fun moveContent(id: Long, folder: Boolean, delta: Int) = operation("Järjestyksen tallentaminen epäonnistui.") {
+        repository.moveContent(state.value.currentFolderId, id, folder, delta)
+    }
+
+    fun dropOnTrash(id: Long, folder: Boolean) = operation("Poistaminen epäonnistui.") {
+        undo.addLast(repository.softDeleteSelection(
+            if (folder) setOf(id) else emptySet(), if (folder) emptySet() else setOf(id)))
+        state.update { it.copy(undoCount = undo.size) }
+        clearSelection()
+    }
+
+    fun loadLibrary() = operation("Kuvakirjaston lukeminen epäonnistui.") {
+        refreshLibrary()
+    }
+
+    private suspend fun refreshLibrary() {
+        val excluded = draftMedia + obsoleteMedia
+        val paths = listLibraryImages().distinct().filterNot { it in excluded }
+        state.update { it.copy(libraryImages = paths) }
+    }
+
+    fun deleteLibraryImages(paths: Set<String>) = operation("Kuvien poistaminen epäonnistui. Avaa kirjasto uudelleen ja yritä uudestaan.") {
+        require(paths.isNotEmpty() && state.value.libraryImages.containsAll(paths)) { "Valitse kuvat kirjastosta." }
+        require(paths.none(state.value::imageInUse)) {
+            "Kuva on käytössä. Poista kuva ensin kortista, kansiosta tai tilannekuvan taustasta. Päätä sitten muokkausistunto."
+        }
+        repository.deleteUnusedLibraryImages(paths, deleteLibraryFiles)
+        refreshLibrary()
+    }
+
     fun newContent(folder: Boolean) {
         if (state.value.busy || state.value.currentFolder == null) return
         val bg = Color(0xFFFFF3CD).toArgb()
@@ -128,8 +169,14 @@ class EditViewModel(
             borderColor = Color.Black.toArgb(), textColor = text,
             sortOrder = (state.value.cards.maxOfOrNull { it.card.sortOrder } ?: -1) + 1,
         ))
-        state.update { it.copy(drafts = listOf(draft), draftIndex = 0, errorMessage = null) }
+        state.update { it.copy(drafts = listOf(draft), draftIndex = 0, requestedImageSource = null, errorMessage = null) }
     }
+
+    fun newContentFrom(source: EditorImageSource) {
+        newContent(false)
+        state.update { it.copy(requestedImageSource = source) }
+    }
+    fun consumeImageSource() = state.update { it.copy(requestedImageSource = null) }
 
     fun editFolder(id: Long) = operation("Kansion avaaminen epäonnistui.") {
         val row = requireNotNull(repository.observeFolder(id).first()) { "Kansiota ei löydy." }
@@ -144,8 +191,8 @@ class EditViewModel(
         newContent(true)
         updateDraft { it.copy(folder = it.folder?.copy(pageType = "VSD")) }
     }
-    fun setVsdBackground(path: String) {
-        trackMedia(listOf(path))
+    fun setVsdBackground(path: String, newlyCreated: Boolean = true) {
+        if (newlyCreated) trackMedia(listOf(path))
         updateDraft { it.copy(folder = it.folder?.copy(vsdBgPath = path)) }
     }
     /** Vaihtaa käännetyn taustakuvan ja kiertää alueet samalla, jotta ne osuvat samoihin kohtiin. */
@@ -247,10 +294,10 @@ class EditViewModel(
             folder = it.folder?.copy(bgColor = color, textColor = text))
     }
 
-    fun addImages(paths: List<String>, separateCards: Boolean = false) {
-        draftMedia += paths.filterNot { it.startsWith("icon:") }
+    fun addImages(paths: List<String>, separateCards: Boolean = false, newlyCreated: Boolean = true) {
+        if (newlyCreated) trackMedia(paths)
         val draft = state.value.draft ?: run {
-            obsoleteMedia += paths.filterNot { it.startsWith("icon:") }
+            if (newlyCreated) obsoleteMedia += paths.filterNot { it.startsWith("icon:") }
             return
         }
         fun image(path: String, index: Int) = KuvaresurssiEntity(
@@ -276,12 +323,12 @@ class EditViewModel(
     }
 
     fun trackMedia(paths: List<String>) { draftMedia += paths.filterNot { it.startsWith("icon:") } }
-    fun offerImages(paths: List<String>) {
-        trackMedia(paths)
+    fun offerImages(paths: List<String>, newlyCreated: Boolean = true) {
+        if (newlyCreated) trackMedia(paths)
         state.update { it.copy(pendingImages = paths) }
     }
     fun attachPendingImages(separate: Boolean) {
-        addImages(state.value.pendingImages, separate)
+        addImages(state.value.pendingImages, separate, newlyCreated = false)
         dismissPendingImages()
     }
     fun dismissPendingImages() = state.update { it.copy(pendingImages = emptyList()) }
@@ -291,6 +338,8 @@ class EditViewModel(
             try { action() }
             catch (error: IOException) { report(message, error) }
             catch (error: IllegalStateException) { report(message, error) }
+            catch (error: IllegalArgumentException) { report(message, error) }
+            catch (error: SecurityException) { report(message, error) }
         }
     }
 
@@ -305,10 +354,14 @@ class EditViewModel(
             WordFormsParser.parse(it.card?.wordForms)
             it.hotspots.forEach { row -> WordFormsParser.parse(row.wordForms) }
         }
+        val savedMedia = drafts.flatMap { draft ->
+            draft.images.map { it.imagePath } + listOfNotNull(draft.audioPath, draft.folder?.vsdBgPath) +
+                draft.hotspots.mapNotNull { it.audioPath }
+        }.toSet()
         val vsd = drafts.singleOrNull()?.takeIf { it.folder?.pageType == "VSD" }
         val savedFolderId = if (vsd != null) {
             val result = repository.saveVsdPage(FolderWithImages(checkNotNull(vsd.folder), vsd.images), vsd.hotspots)
-            obsoleteMedia += result.obsoletePaths
+            obsoleteMedia += result.obsoletePaths.filterNot { it.startsWith("images/") }
             if (result.deletion.hotspotIds.isNotEmpty()) undo.addLast(result.deletion)
             state.update { it.copy(undoCount = undo.size) }
             result.folderId
@@ -316,10 +369,10 @@ class EditViewModel(
             obsoleteMedia += repository.saveContents(
                 drafts.mapNotNull { d -> d.card?.let { CardWithImages(it, d.images) } },
                 drafts.mapNotNull { d -> d.folder?.let { FolderWithImages(it, d.images) } },
-            )
+            ).filterNot { it.startsWith("images/") }
             null
         }
-        obsoleteMedia += draftMedia
+        obsoleteMedia += draftMedia - savedMedia
         draftMedia.clear()
         state.update { it.copy(drafts = emptyList(), draftIndex = 0, pendingImages = emptyList()) }
         clearSelection()

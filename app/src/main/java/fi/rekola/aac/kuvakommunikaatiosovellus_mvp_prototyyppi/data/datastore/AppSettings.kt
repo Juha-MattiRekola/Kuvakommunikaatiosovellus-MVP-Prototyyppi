@@ -23,6 +23,7 @@ data class AppSettings(
     val globalSpeechPitch: Float = 1.0f,
     val speakOnCardTap: Boolean = true,
     val wordSupportMode: WordSupportMode = WordSupportMode.OFF,
+    val syllableLimitFirstThree: Boolean = false,
     val editProtectionType: EditProtectionType = EditProtectionType.MATH,
     val editPinCode: String = "1234",
     val keepScreenOnMode: KeepScreenOnMode = KeepScreenOnMode.OFF,

@@ -6,6 +6,8 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.CoreWordPolicy
 
+enum class EditorImageSource { SYMBOLS, GALLERY, CAMERA }
+
 data class ContentDraft(
     val card: KuvakorttiEntity? = null,
     val folder: KansioEntity? = null,
@@ -43,9 +45,13 @@ data class EditUiState(
     val selectedFolders: Set<Long> = emptySet(),
     val selectedCards: Set<Long> = emptySet(),
     val selectionMode: Boolean = false,
+    val arranging: Boolean = false,
+    val libraryImages: List<String> = emptyList(),
+    val imageReferences: List<ImageReference> = emptyList(),
     val drafts: List<ContentDraft> = emptyList(),
     val draftIndex: Int = 0,
     val pendingImages: List<String> = emptyList(),
+    val requestedImageSource: EditorImageSource? = null,
     val undoCount: Int = 0,
     val busy: Boolean = false,
     val loading: Boolean = true,
@@ -54,6 +60,8 @@ data class EditUiState(
 ) {
     val draft: ContentDraft? get() = drafts.getOrNull(draftIndex)
     val canGoBack: Boolean get() = currentFolderId != StarterVocabulary.ROOT_ID
+    fun imageInUse(path: String): Boolean = imageReferences.any { it.imagePath == path } ||
+        drafts.any { draft -> draft.folder?.vsdBgPath == path || draft.images.any { it.imagePath == path } }
     fun otherPinnedCount(card: KuvakorttiEntity): Int {
         val editedIds = drafts.mapNotNull { it.card?.id?.takeIf { id -> id != 0L } }.toSet()
         return coreWords.count { it.card.id !in editedIds && it.card.id != card.id } +

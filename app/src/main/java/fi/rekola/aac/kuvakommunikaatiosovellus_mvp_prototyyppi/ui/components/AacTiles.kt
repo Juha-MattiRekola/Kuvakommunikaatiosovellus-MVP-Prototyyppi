@@ -78,7 +78,19 @@ private suspend fun AwaitPointerEventScope.waitForTileLift(pointerId: PointerId)
     }
 }
 
-data class TileEditActions(val edit: () -> Unit, val select: () -> Unit, val selected: Boolean = false)
+data class TileDragActions(
+    val start: (Offset) -> Unit,
+    val move: (Offset) -> Unit,
+    val end: () -> Unit,
+    val cancel: () -> Unit,
+)
+
+data class TileEditActions(
+    val edit: () -> Unit,
+    val select: () -> Unit,
+    val selected: Boolean = false,
+    val drag: TileDragActions? = null,
+)
 
 fun contrastingColor(background: Color, preferred: Color): Color {
     fun ratio(a: Color, b: Color): Float =
@@ -185,6 +197,7 @@ private fun AacTile(
     }
     val current by rememberUpdatedState(activation)
     val currentEdit by rememberUpdatedState(editActions)
+    var dragging by remember { mutableStateOf(false) }
     val foreground = contrastingColor(background, text)
     Surface(
         modifier = modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -215,12 +228,47 @@ private fun AacTile(
                 } else false
             }
             .focusable()
+            .pointerInput(editActions?.drag != null) {
+                if (currentEdit?.drag == null) return@pointerInput
+                try {
+                    awaitPointerEventScope {
+                        while (true) {
+                            // Tarkkaile ennen tap-tunnistinta, joka kuluttaa pitkän painalluksen.
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (dragging) {
+                                val pointer = event.changes.first()
+                                if (event.changes.count { it.pressed } > 1) {
+                                    dragging = false
+                                    currentEdit?.drag?.cancel?.invoke()
+                                } else {
+                                    currentEdit?.drag?.move?.invoke(pointer.position)
+                                    if (!pointer.pressed) {
+                                        dragging = false
+                                        currentEdit?.drag?.end?.invoke()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    if (dragging) {
+                        dragging = false
+                        currentEdit?.drag?.cancel?.invoke()
+                    }
+                }
+            }
             .pointerInput(editActions != null, minPressDurationMs) {
                 if (editActions != null) {
                     detectTapGestures(
                         onTap = { current.accessible() },
                         onDoubleTap = { currentEdit?.edit?.invoke() },
-                        onLongPress = { currentEdit?.select?.invoke() },
+                        onLongPress = { position ->
+                            val drag = currentEdit?.drag
+                            if (drag != null) {
+                                dragging = true
+                                drag.start(position)
+                            } else currentEdit?.select?.invoke()
+                        },
                     )
                     return@pointerInput
                 }

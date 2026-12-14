@@ -71,6 +71,54 @@ class AacRepositoryTest {
     }
 
     @Test
+    fun orderingUsesAtomicDensePositionsAndRejectsOtherParents() = runBlocking {
+        repository.initialize()
+        val before = repository.observeFolderCards(2).first()
+        repository.moveContent(2, before[1].card.id, false, -1)
+        val after = repository.observeFolderCards(2).first()
+        assertEquals(listOf(before[1].card.id, before[0].card.id) + before.drop(2).map { it.card.id },
+            after.map { it.card.id })
+        assertEquals(after.indices.toList(), after.map { it.card.sortOrder })
+        val children = repository.observeChildren(1).first()
+        repository.moveContent(1, children[1].folder.id, true, -1)
+        assertEquals(children[1].folder.id, repository.observeChildren(1).first().first().folder.id)
+        val reopened = AacRepository(database, settings)
+        assertEquals(after, reopened.observeFolderCards(2).first())
+        val exported = repository.exportContents()
+        assertEquals(after.map { it.card }, exported.cards.filter { it.folderId == 2L }.sortedBy { it.sortOrder })
+        try {
+            repository.moveContent(3, before[0].card.id, false, 1)
+            fail("Väärän kansion kohde siirrettiin.")
+        } catch (_: IllegalArgumentException) {
+            assertEquals(after, repository.observeFolderCards(2).first())
+        }
+    }
+
+    @Test
+    fun libraryDeletionProtectsSharedAndUndoableImagesAndVsdBackgrounds() = runBlocking {
+        repository.initialize()
+        val path = "images/library-shared.jpg"
+        repository.insertImage(KuvaresurssiEntity(cardId = 6, imagePath = path))
+        repository.insertImage(KuvaresurssiEntity(cardId = 7, imagePath = path))
+        val scene = repository.insertFolder(folder(parent = 1).copy(pageType = "VSD", vsdBgPath = path))
+        val refs = repository.observeImageReferences().first().filter { it.imagePath == path }
+        assertEquals(3, refs.size)
+        val deleted = mutableSetOf<String>()
+        suspend fun assertProtected() {
+            try {
+                repository.deleteUnusedLibraryImages(setOf(path)) { deleted += it }
+                fail("Käytössä oleva kuva poistettiin.")
+            } catch (_: IllegalArgumentException) { assertTrue(deleted.isEmpty()) }
+        }
+        assertProtected()
+        repository.softDeleteSelection(setOf(scene), setOf(6, 7))
+        assertProtected()
+        repository.purgeDeleted()
+        repository.deleteUnusedLibraryImages(setOf(path)) { deleted += it }
+        assertEquals(setOf(path), deleted)
+    }
+
+    @Test
     fun coreLimitAllowsSixAndAtomicExchangeButRejectsSeventh() = runBlocking {
         repository.initialize()
         val template = repository.observeCoreWords().first().first().card.copy(id = 0)

@@ -43,11 +43,16 @@ class MainActivity : ComponentActivity() {
         val factory = viewModelFactory {
             initializer {
                 EditViewModel(container.repository, { container.purgeDeletedMedia() },
-                    { paths -> withContext(Dispatchers.IO) { container.mediaStorageManager.deleteFiles(paths) } })
+                    { paths -> withContext(Dispatchers.IO) { container.mediaStorageManager.deleteFiles(paths) } },
+                    listLibraryImages = { withContext(Dispatchers.IO) { container.mediaStorageManager.listImages() } },
+                    deleteLibraryFiles = { paths ->
+                        withContext(Dispatchers.IO) { container.mediaStorageManager.deleteLibraryImages(paths) }
+                    })
             }
             initializer {
                 UsageViewModel(container.repository, container.audioFeedbackService,
-                    container.touchInputGuard, container.hapticFeedbackHelper::perform, container.wordFormsParser)
+                    container.touchInputGuard, container.hapticFeedbackHelper::perform, container.wordFormsParser,
+                    consumeSyllablePractice = container.settingsDataStore::consumeSyllablePractice)
             }
         }
         val usageViewModel = ViewModelProvider(this, factory)[UsageViewModel::class.java]

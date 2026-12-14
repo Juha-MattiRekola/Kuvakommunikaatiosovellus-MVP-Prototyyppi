@@ -112,6 +112,7 @@ class BackupArchiveService(
                     target
                 }
                 val previousSettings = settings.settings.first()
+                val previousPracticeCounts = settings.practiceCountsSnapshot()
                 if (!stage.deleteRecursively()) throw IOException("Palautuksen väliaikaistiedostoja ei voitu poistaa.")
                 // Room ja DataStore eivät jaa transaktiota. Säilytä vanha media ja peru
                 // asetukset, jos tietokannan transaktio (myös commit) epäonnistuu.
@@ -120,13 +121,13 @@ class BackupArchiveService(
                     try {
                         repository.replaceContents(data.mapMedia(paths)) {
                             settingsAttempted = true
-                            settings.update { restoredSettings }
+                            settings.restoreSettings(restoredSettings)
                         }
                         committed = true
                     } catch (error: Exception) {
                         if (settingsAttempted) {
                             try {
-                                settings.update { previousSettings }
+                                settings.restoreSettings(previousSettings, previousPracticeCounts)
                             } catch (rollback: Exception) {
                                 error.addSuppressed(rollback)
                                 throw IOException("Palautus keskeytyi. Asetusten palauttaminen epäonnistui. Tarkista tallennustila.", error)

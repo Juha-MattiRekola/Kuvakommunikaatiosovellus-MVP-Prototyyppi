@@ -12,6 +12,12 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface KansioDao {
+    @Query("SELECT * FROM kansio WHERE parent_id = :parentId AND is_deleted = 0 ORDER BY sort_order, id")
+    suspend fun orderedChildren(parentId: Long): List<KansioEntity>
+
+    @Query("UPDATE kansio SET sort_order = :order WHERE id = :id AND is_deleted = 0")
+    suspend fun updateSortOrder(id: Long, order: Int): Int
+
     @Query("SELECT * FROM kansio WHERE is_deleted = 0")
     suspend fun exportActive(): List<KansioEntity>
 

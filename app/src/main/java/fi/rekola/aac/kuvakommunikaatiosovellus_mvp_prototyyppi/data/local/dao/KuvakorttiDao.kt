@@ -12,6 +12,12 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface KuvakorttiDao {
+    @Query("SELECT * FROM kuvakortti WHERE folder_id = :folderId AND is_deleted = 0 ORDER BY sort_order, id")
+    suspend fun orderedCards(folderId: Long): List<KuvakorttiEntity>
+
+    @Query("UPDATE kuvakortti SET sort_order = :order WHERE id = :id AND is_deleted = 0")
+    suspend fun updateSortOrder(id: Long, order: Int): Int
+
     @Query("SELECT * FROM kuvakortti WHERE is_deleted = 0")
     suspend fun exportActive(): List<KuvakorttiEntity>
 

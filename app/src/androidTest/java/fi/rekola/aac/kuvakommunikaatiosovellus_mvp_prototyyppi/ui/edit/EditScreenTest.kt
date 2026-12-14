@@ -101,7 +101,7 @@ class EditScreenTest {
 
     @Test fun systemBackAutomaticallySavesNewFolder() {
         compose.onNodeWithContentDescription("Lisää sisältöä").performClick()
-        compose.onNodeWithText("Uusi alikansio").performClick()
+        compose.onNodeWithText("Uusi alikansio").performScrollTo().performClick()
         compose.onNodeWithText("Tekstivastine").performTextInput("Tallennettu alikansio")
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitUntil { edit.uiState.value.drafts.isEmpty() }
@@ -144,10 +144,26 @@ class EditScreenTest {
         assertFalse(edit.uiState.value.sessionUnlocked)
     }
 
+    @Test fun draggingToTrashSoftDeletesAndUndoRestores() {
+        compose.mainClock.autoAdvance = false
+        val tile = compose.onNodeWithContentDescription("Kuvakortti: Testikortti")
+        val origin = tile.fetchSemanticsNode().boundsInRoot.topLeft
+        tile.performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(700)
+        val target = compose.onNodeWithContentDescription("Roskakori").fetchSemanticsNode().boundsInRoot.center
+        tile.performTouchInput { moveTo(target - origin); up() }
+        compose.mainClock.autoAdvance = true
+        compose.waitUntil { edit.uiState.value.undoCount == 1 }
+        assertNull(runBlocking { repository.observeCard(cardId).first() })
+        compose.onNodeWithText("Kumoa (1)").performClick()
+        compose.waitUntil { edit.uiState.value.undoCount == 0 }
+        assertNotNull(runBlocking { repository.observeCard(cardId).first() })
+    }
+
     @Test fun newCardUsesSearchableSymbolLibraryAndAutomaticSave() {
         compose.onNodeWithContentDescription("Lisää sisältöä").performClick()
         compose.onNodeWithText("Lisää kansioon: Muokkaustestin kansio").assertIsDisplayed()
-        compose.onNodeWithText("Uusi kuvakortti").performClick()
+        compose.onNodeWithText("Uusi kuvakortti").performScrollTo().performClick()
         compose.onNodeWithText("Symbolikirjasto").performScrollTo().performClick()
         compose.onNodeWithText("Hae symbolia").performTextInput("Omena")
         compose.onNode(hasText("Omena", substring = false) and !hasSetTextAction()).performClick()

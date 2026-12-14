@@ -124,7 +124,7 @@ fun UsageScreen(
                             state.pendingMessage != null
                         ) {
                             WordFormsRow(state, viewModel)
-                        } else if (state.settings.wordSupportMode == WordSupportMode.SYLLABLES &&
+                        } else if (state.showSyllables &&
                             state.settings.enlargeSpeed == EnlargeSpeed.OFF && state.wordForms.syllables.isNotBlank()
                         ) {
                             Text("Tavutus: ${state.wordForms.syllables}", Modifier.padding(8.dp),
@@ -155,7 +155,7 @@ fun UsageScreen(
                                     state.enlargedThumbnail, Modifier.fillMaxWidth().height(160.dp))
                                 else AacImage(card.images, Modifier.heightIn(max = 160.dp))
                                 Text(
-                                    if (state.settings.wordSupportMode == WordSupportMode.SYLLABLES)
+                                    if (state.showSyllables)
                                         state.wordForms.syllables.ifBlank { card.card.label } else card.card.label,
                                     style = MaterialTheme.typography.headlineSmall,
                                 )

@@ -6,10 +6,22 @@ import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Update
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvaresurssiEntity
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.ImageReference
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface KuvaresurssiDao {
+    @Query("""
+        SELECT i.image_path AS imagePath, f.title AS label, f.is_deleted AS isDeleted
+        FROM kuvaresurssi i JOIN kansio f ON f.id = i.folder_id
+        UNION ALL
+        SELECT i.image_path, c.label, c.is_deleted
+        FROM kuvaresurssi i JOIN kuvakortti c ON c.id = i.card_id
+        UNION ALL
+        SELECT vsd_bg_path, title, is_deleted FROM kansio WHERE vsd_bg_path IS NOT NULL
+    """)
+    fun observeImageReferences(): Flow<List<ImageReference>>
+
     @Query("""
         SELECT i.* FROM kuvaresurssi i
         LEFT JOIN kansio f ON f.id = i.folder_id

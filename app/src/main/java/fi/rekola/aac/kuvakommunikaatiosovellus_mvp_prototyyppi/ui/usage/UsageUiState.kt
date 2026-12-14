@@ -35,6 +35,7 @@ data class UsageUiState(
     val enlargedThumbnail: VsdThumbnail? = null,
     val supportedCard: CardWithImages? = null,
     val wordForms: WordForms = WordForms(),
+    val showSyllables: Boolean = false,
     val errorMessage: String? = null,
 ) {
     val messageBarCards: List<CardWithImages> get() = messageItems.map { it.card }

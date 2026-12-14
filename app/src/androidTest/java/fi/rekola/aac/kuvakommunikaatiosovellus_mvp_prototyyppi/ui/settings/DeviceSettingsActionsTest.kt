@@ -6,6 +6,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DeviceSettingsActionsTest {
+    @Test fun securitySettingsUseSafeMainSettingsFallback() {
+        val intents = deviceSettingsIntents(Settings.ACTION_SECURITY_SETTINGS)
+        assertEquals(listOf(Settings.ACTION_SECURITY_SETTINGS, Settings.ACTION_SETTINGS), intents.map { it.action })
+        val attempts = mutableListOf<String>()
+        launchDeviceSettingsIntents(intents, "Virhe", { fail(it) }) {
+            attempts += requireNotNull(it.action)
+            if (it.action == Settings.ACTION_SECURITY_SETTINGS) throw SecurityException()
+        }
+        assertEquals(listOf(Settings.ACTION_SECURITY_SETTINGS, Settings.ACTION_SETTINGS), attempts)
+    }
+
     @Test fun displayIntentHighlightsTimeoutAndKeepsPlainFallback() {
         val intents = deviceSettingsIntents(Settings.ACTION_DISPLAY_SETTINGS)
         assertEquals(Settings.ACTION_DISPLAY_SETTINGS, intents.first().action)

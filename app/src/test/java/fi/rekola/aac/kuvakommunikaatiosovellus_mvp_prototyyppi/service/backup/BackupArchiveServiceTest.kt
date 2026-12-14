@@ -55,6 +55,7 @@ class BackupArchiveServiceTest {
         keepScreenOnMode = KeepScreenOnMode.UNTIL_TIME, keepScreenOnMinutes = 42,
         keepScreenOnUntilHour = 22, keepScreenOnUntilMinute = 17, scanModeEnabled = true, scanIntervalMs = 1234,
         scanMethod = ScanMethod.MANUAL, scanIncludeNavigation = false, scanShowManualControls = false,
+        syllableLimitFirstThree = true,
     )
 
     private class MemoryDatabase(var contents: BackupContents) : BackupRepository {
@@ -211,6 +212,57 @@ class BackupArchiveServiceTest {
             BackupJson.decodeSettings(json.toString())
             fail("Puuttuva asetus hyväksyttiin.")
         } catch (_: org.json.JSONException) { }
+    }
+
+    @Test fun practiceLimitAndChangedSiblingOrdersSurviveZipRestore() = runTest {
+        val fixture = Fixture(this)
+        fixture.populate()
+        val reordered = contents.copy(
+            folders = contents.folders.map { if (it.id == 30L) it.copy(sortOrder = 1) else it } +
+                contents.folders.first().copy(id = 31, title = "Ensimmäinen", sortOrder = 0),
+            cards = listOf(contents.cards.single().copy(sortOrder = 1),
+                contents.cards.single().copy(id = 17, label = "Toinen", sortOrder = 0)),
+        )
+        fixture.database.contents = reordered
+        repeat(3) { fixture.settings.consumeSyllablePractice("card_7") }
+        val zip = fixture.export()
+        assertTrue(JSONObject(unzip(zip).getValue("settings.json").decodeToString()).getBoolean("syllableLimitFirstThree"))
+        fixture.settings.update { it.copy(syllableLimitFirstThree = false) }
+        fixture.database.contents = contents
+        fixture.service.restoreArchive(ByteArrayInputStream(zip))
+        assertTrue(fixture.settings.settings.first().syllableLimitFirstThree)
+        assertEquals(listOf(31L, 30L), fixture.database.contents.folders
+            .filter { it.parentId == 20L }.sortedBy { it.sortOrder }.map { it.id })
+        assertEquals(listOf(17L, 7L), fixture.database.contents.cards.sortedBy { it.sortOrder }.map { it.id })
+        assertEquals("{}", fixture.settings.practiceCountsSnapshot())
+        repeat(3) { assertTrue(fixture.settings.consumeSyllablePractice("card_7")) }
+        assertFalse(fixture.settings.consumeSyllablePractice("card_7"))
+    }
+
+    @Test fun oldZipWithoutPracticeLimitDefaultsToFalse() = runTest {
+        val fixture = Fixture(this)
+        fixture.populate()
+        val entries = unzip(fixture.export())
+        val oldSettings = JSONObject(entries.getValue("settings.json").decodeToString()).apply {
+            remove("syllableLimitFirstThree")
+        }
+        fixture.service.restoreArchive(ByteArrayInputStream(archive(entries +
+            ("settings.json" to oldSettings.toString().toByteArray()))))
+        assertFalse(fixture.settings.settings.first().syllableLimitFirstThree)
+    }
+
+    @Test fun failedRestorePreservesExistingPracticeCounters() = runTest {
+        val fixture = Fixture(this)
+        fixture.populate()
+        val zip = fixture.export()
+        repeat(3) { fixture.settings.consumeSyllablePractice("folder_20") }
+        fixture.settings.consumeSyllablePractice("hotspot_10")
+        val counts = fixture.settings.practiceCountsSnapshot()
+        fixture.database.failBeforeCommit = true
+        expectFailure { fixture.service.restoreArchive(ByteArrayInputStream(zip)) }
+        assertEquals(counts, fixture.settings.practiceCountsSnapshot())
+        assertFalse(fixture.settings.consumeSyllablePractice("folder_20"))
+        assertTrue(fixture.settings.consumeSyllablePractice("hotspot_10"))
     }
 
     @Test fun olderSettingsUseNewScanDefaultsButRejectInvalidNewValues() {

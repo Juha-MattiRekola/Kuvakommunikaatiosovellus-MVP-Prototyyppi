@@ -38,6 +38,9 @@ class SettingsViewModelTest {
     private val audio = FakeAudio()
     private var writeGate: CompletableDeferred<Unit>? = null
     private var writeError: Exception? = null
+    private var resetGate: CompletableDeferred<Unit>? = null
+    private var resetError: Exception? = null
+    private var resetCount = 0
     private var archiveGate: CompletableDeferred<Unit>? = null
     private var archiveError: Exception? = null
     private val events = mutableListOf<String>()
@@ -75,6 +78,11 @@ class SettingsViewModelTest {
             },
             onRestored = { restoredCallbacks++; events += "restored" },
             ioDispatcher = dispatcher,
+            resetSyllablePractice = {
+                resetGate?.await()
+                resetError?.let { throw it }
+                resetCount++
+            },
         )
         store.put("settings", vm)
     }
@@ -112,6 +120,62 @@ class SettingsViewModelTest {
         advanceTimeBy(1)
         runCurrent()
         assertNull(vm.uiState.value.savedTimeField)
+    }
+
+    @Test fun `practice reset confirms only successful persistence and does not change settings`() = runTest(dispatcher) {
+        runCurrent()
+        resetGate = CompletableDeferred()
+        vm.resetPracticeCounts()
+        runCurrent()
+        assertFalse(vm.uiState.value.practiceResetSaved)
+        assertFalse(vm.uiState.value.canEdit)
+        assertEquals(0, resetCount)
+        vm.resetPracticeCounts()
+        resetGate!!.complete(Unit)
+        runCurrent()
+        assertEquals(1, resetCount)
+        assertTrue(vm.uiState.value.practiceResetSaved)
+        assertEquals(AppSettings(), settings.value)
+        advanceTimeBy(899); runCurrent()
+        assertTrue(vm.uiState.value.practiceResetSaved)
+        advanceTimeBy(1); runCurrent()
+        assertFalse(vm.uiState.value.practiceResetSaved)
+    }
+
+    @Test fun `failed practice reset never claims success`() = runTest(dispatcher) {
+        runCurrent()
+        vm.resetPracticeCounts(); runCurrent()
+        assertTrue(vm.uiState.value.practiceResetSaved)
+        resetError = IOException("storage")
+        vm.resetPracticeCounts(); runCurrent()
+        assertFalse(vm.uiState.value.practiceResetSaved)
+        assertNull(vm.uiState.value.message)
+        assertTrue(vm.uiState.value.error!!.startsWith("Harjoittelukertojen nollaaminen epäonnistui."))
+        assertTrue(vm.uiState.value.canEdit)
+        assertEquals(1, resetCount)
+    }
+
+    @Test fun `missing practice reset injection never reports success`() = runTest(dispatcher) {
+        val unwired = SettingsViewModel(settings, { settings.value = it(settings.value) }, audio, {}, {})
+        store.put("unwired", unwired)
+        runCurrent()
+        unwired.resetPracticeCounts(); runCurrent()
+        assertFalse(unwired.uiState.value.practiceResetSaved)
+        assertNull(unwired.uiState.value.message)
+        assertNotNull(unwired.uiState.value.error)
+    }
+
+    @Test fun `practice limit setting follows successful write and survives reset`() = runTest(dispatcher) {
+        runCurrent()
+        writeGate = CompletableDeferred()
+        vm.changeSettings { it.copy(syllableLimitFirstThree = true) }
+        runCurrent()
+        assertFalse(vm.uiState.value.settings.syllableLimitFirstThree)
+        vm.resetPracticeCounts()
+        writeGate!!.complete(Unit)
+        runCurrent()
+        assertTrue(vm.uiState.value.settings.syllableLimitFirstThree)
+        assertEquals(1, resetCount)
     }
 
     @Test fun `clock feedback follows successful persistence and failures never show saved`() = runTest(dispatcher) {

@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -105,6 +106,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
         viewModel.leaveSettings(onBack)
     }
     var pendingRestore by rememberSaveable { mutableStateOf<String?>(null) }
+    var showQuickGuide by rememberSaveable { mutableStateOf(false) }
     val createBackup = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip"),
     ) { uri ->
@@ -119,6 +121,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
     BackHandler {
         if (state.canGoBack) leaveSettings()
     }
+    if (showQuickGuide) QuickGuideDialog(onDismiss = { showQuickGuide = false })
     if (pendingRestore != null) {
         AlertDialog(
             onDismissRequest = { if (!state.isBusy) pendingRestore = null },
@@ -157,6 +160,10 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
         ) {
             Text("Asetukset", style = MaterialTheme.typography.headlineMedium,
                 modifier = Modifier.semantics { heading() })
+            SettingsButton("Pikaohje", !state.isBusy) {
+                input.dismiss()
+                showQuickGuide = true
+            }
             Text("Muutokset tallentuvat automaattisesti. PIN-koodi ja ajat tallennetaan omilla painikkeilla.")
             if (state.isLoading) {
                 CircularProgressIndicator(Modifier.semantics { contentDescription = "Asetuksia ladataan" })
@@ -168,6 +175,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                     SettingsOperation.EXPORT -> "Varmuuskopiota tallennetaan. Odota…"
                     SettingsOperation.RESTORE -> "Varmuuskopiota palautetaan. Odota…"
                     SettingsOperation.STOP_AUDIO -> "Puhetta pysäytetään…"
+                    SettingsOperation.RESET_PRACTICE -> "Harjoittelukertoja nollataan…"
                 }
                 CircularProgressIndicator(Modifier.semantics { contentDescription = message })
                 StatusText(message)
@@ -265,6 +273,23 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                     WordSupportMode.INFLECTIONS to "Taivutusmuodot"), state.canEdit) { value ->
                 viewModel.changeSettings { it.copy(wordSupportMode = value) }
             }
+            SettingSwitch("Tavuta vain kolme ensimmäistä kertaa", settings.syllableLimitFirstThree,
+                state.canEdit) { value ->
+                viewModel.changeSettings { it.copy(syllableLimitFirstThree = value) }
+            }
+            Text("Tavutus-tilassa jokaisella kortilla, kansiolla ja tilannekuvan alueella on omat kolme " +
+                "harjoittelukertaa. Sen jälkeen näytetään ja puhutaan tavallinen sana. " +
+                "Kerrat säilyvät myös sovelluksen sulkemisen jälkeen. Pois päältä tavutetaan aina.")
+            Button(
+                onClick = viewModel::resetPracticeCounts,
+                enabled = state.canEdit,
+                colors = if (state.practiceResetSaved) ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF176B32), contentColor = Color.White,
+                ) else ButtonDefaults.buttonColors(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics {
+                    if (state.practiceResetSaved) stateDescription = "Nollattu"
+                },
+            ) { Text(if (state.practiceResetSaved) "Harjoittelukerrat nollattu" else "Nollaa tavutuksen harjoittelukerrat") }
 
             SectionHeading("Skannaus ja kytkinohjaus")
             SettingSwitch("Skannaustoiminto käytössä", settings.scanModeEnabled, state.canEdit) { value ->

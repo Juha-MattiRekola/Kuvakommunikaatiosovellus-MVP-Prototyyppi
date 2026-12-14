@@ -12,7 +12,10 @@ import android.os.Build
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.UncheckedIOException
 import java.util.UUID
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -24,6 +27,37 @@ class MediaStorageManager(filesDir: File) {
     constructor(context: Context) : this(context.applicationContext.filesDir)
 
     private val root = filesDir.canonicalFile
+
+    fun listImages(isReadableImage: (File) -> Boolean = ::hasImageBounds): List<String> {
+        val directory = File(root, "images")
+        if (!directory.exists()) return emptyList()
+        require(directory.canonicalFile == directory && !Files.isSymbolicLink(directory.toPath())) {
+            "Kuvakirjaston polku ei ole turvallinen."
+        }
+        try {
+            Files.walk(directory.toPath()).use { paths ->
+                return paths.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
+                    .map { it.toFile() }
+                    .filter { it.length() > 0 && it.extension.lowercase() in IMAGE_EXTENSIONS }
+                    .filter { it.canonicalFile == it.absoluteFile && isReadableImage(it) }
+                    .map { root.toPath().relativize(it.toPath()).toString().replace('\\', '/') }
+                    .sorted().toArray().map { it.toString() }.distinct()
+            }
+        } catch (error: UncheckedIOException) {
+            throw IOException("Kuvakirjastoa ei voitu lukea.", error.cause)
+        }
+    }
+
+    fun deleteLibraryImages(paths: Set<String>) {
+        require(paths.isNotEmpty() && paths.all { it.startsWith("images/") }) { "Valitse kirjaston kuvat." }
+        paths.forEach { path ->
+            val file = resolve(path)
+            require(!file.exists() || file.isFile && file.extension.lowercase() in IMAGE_EXTENSIONS) {
+                "Vain kirjaston kuvatiedoston voi poistaa."
+            }
+        }
+        deleteFiles(paths)
+    }
 
     fun resolve(relativePath: String): File {
         val parts = relativePath.split('/')
@@ -171,5 +205,12 @@ class MediaStorageManager(filesDir: File) {
 
     private companion object {
         const val MAX_ROTATE_SIDE = 4096
+        val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "avif")
+
+        fun hasImageBounds(file: File): Boolean {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            return bounds.outWidth > 0 && bounds.outHeight > 0
+        }
     }
 }

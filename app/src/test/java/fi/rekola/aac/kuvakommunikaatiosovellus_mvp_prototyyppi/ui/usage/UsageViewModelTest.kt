@@ -143,6 +143,10 @@ class UsageViewModelTest {
     private val audio = FakeAudio()
     private var now = 0L
     private val haptics = mutableListOf<AppSettings>()
+    private val practiceCounts = mutableMapOf<String, Int>()
+    private val practiceKeys = mutableListOf<String>()
+    private var practiceGate: CompletableDeferred<Unit>? = null
+    private var practiceError: IOException? = null
     private lateinit var vm: UsageViewModel
     private val card = repository.cards.first { !it.card.isCoreWord }
 
@@ -413,7 +417,15 @@ class UsageViewModelTest {
 
     @Before fun setUp() {
         Dispatchers.setMain(dispatcher)
-        vm = UsageViewModel(repository, audio, TouchInputGuard { now }, haptics::add)
+        vm = UsageViewModel(repository, audio, TouchInputGuard { now }, haptics::add,
+            consumeSyllablePractice = { key ->
+                practiceGate?.await()
+                practiceError?.let { throw it }
+                practiceKeys += key
+                val old = practiceCounts[key] ?: 0
+                practiceCounts[key] = (old + 1).coerceAtMost(3)
+                old < 3
+            })
         store.put("usage", vm)
     }
 
@@ -644,6 +656,152 @@ class UsageViewModelTest {
         runCurrent()
         assertEquals(listOf(folder.folder), audio.syllableFolders)
         assertTrue(audio.folders.isEmpty())
+    }
+
+    @Test fun `only first three accepted card activations show and speak syllables`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(wordSupportMode = WordSupportMode.SYLLABLES,
+            syllableLimitFirstThree = true, doubleTapBlockMs = 0)
+        runCurrent()
+        repeat(4) { index ->
+            assertTrue(vm.accessibleCard(card)); runCurrent()
+            assertEquals(index < 3, vm.uiState.value.showSyllables)
+            if (index == 3) assertEquals("", vm.uiState.value.wordForms.syllables)
+        }
+        assertEquals(3, audio.syllableCards.size)
+        assertEquals(listOf(card.card), audio.spokenCards)
+        assertEquals(3, practiceCounts["card_${card.card.id}"])
+        vm.speakSentence(); runCurrent()
+        assertEquals(1, audio.sequences.size)
+        assertEquals(4, practiceKeys.size)
+        assertEquals(3, audio.syllableCards.size)
+        advanceTimeBy(850); runCurrent()
+        assertNull(vm.uiState.value.enlargedCard)
+    }
+
+    @Test fun `unlimited syllables and other support modes never consume practice counts`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(wordSupportMode = WordSupportMode.SYLLABLES,
+            syllableLimitFirstThree = false, doubleTapBlockMs = 0)
+        runCurrent()
+        repeat(5) { vm.accessibleCard(card); runCurrent(); assertTrue(vm.uiState.value.showSyllables) }
+        assertEquals(5, audio.syllableCards.size)
+        assertTrue(practiceKeys.isEmpty())
+        repository.settings.value = repository.settings.value.copy(wordSupportMode = WordSupportMode.OFF,
+            syllableLimitFirstThree = true)
+        runCurrent()
+        assertFalse(vm.uiState.value.showSyllables)
+        vm.accessibleCard(card); runCurrent()
+        assertTrue(practiceKeys.isEmpty())
+        repository.settings.value = repository.settings.value.copy(wordSupportMode = WordSupportMode.INFLECTIONS)
+        runCurrent()
+        vm.accessibleCard(card); runCurrent()
+        vm.accessibleWordForm("vettä"); runCurrent()
+        assertTrue(practiceKeys.isEmpty())
+        repository.settings.value = repository.settings.value.copy(wordSupportMode = WordSupportMode.SYLLABLES)
+        runCurrent()
+        vm.accessibleCard(card); runCurrent()
+        assertTrue(vm.uiState.value.showSyllables)
+        assertEquals(1, practiceCounts["card_${card.card.id}"])
+    }
+
+    @Test fun `folder navigation and negative hotspot feedback ids use independent typed counters`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(wordSupportMode = WordSupportMode.SYLLABLES,
+            syllableLimitFirstThree = true, doubleTapBlockMs = 0)
+        val hotspot = VsdHotspotEntity(id = 2, folderId = 1, targetId = 3,
+            label = "Ruokaan", audioPath = "audio/area.m4a", coordsJson = "[0,0,1,1]")
+        repository.hotspots.value = listOf(hotspot)
+        runCurrent()
+        val folder = vm.uiState.value.folders.first { it.folder.id == 2L }.let {
+            it.copy(folder = it.folder.copy(audioPath = "audio/folder.m4a", audioStartMs = 100, audioEndMs = 800))
+        }
+        val sameIdCard = card.copy(card = card.card.copy(id = 2))
+        repeat(4) { index ->
+            vm.goHome(); runCurrent()
+            assertTrue(vm.accessibleFolder(folder)); runCurrent()
+            assertEquals(2L, vm.uiState.value.currentFolderId)
+            assertEquals(index < 3, vm.uiState.value.showSyllables)
+            assertEquals(folder.folder.title, vm.uiState.value.enlargedCard?.card?.label)
+            if (index == 3) assertEquals("", vm.uiState.value.wordForms.syllables)
+            vm.goHome(); runCurrent()
+            assertTrue(vm.accessibleHotspot(hotspot)); runCurrent()
+            assertEquals(3L, vm.uiState.value.currentFolderId)
+            assertEquals(index < 3, vm.uiState.value.showSyllables)
+            assertEquals("Ruokaan", vm.uiState.value.enlargedCard?.card?.label)
+            if (index == 3) assertEquals("", vm.uiState.value.wordForms.syllables)
+        }
+        assertTrue(vm.accessibleCard(sameIdCard)); runCurrent()
+        assertTrue(vm.uiState.value.showSyllables)
+        assertEquals(mapOf("folder_2" to 3, "hotspot_2" to 3, "card_2" to 1), practiceCounts)
+        assertEquals(3, audio.syllableFolders.size)
+        assertEquals(listOf(folder.folder), audio.folders)
+        assertEquals("audio/area.m4a", audio.spokenCards.single().audioPath)
+        assertTrue(audio.spokenCards.single().id < 0)
+        assertEquals(4, audio.syllableCards.size)
+    }
+
+    @Test fun `cancelled debounce and overlapping presses do not consume practice counts`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(wordSupportMode = WordSupportMode.SYLLABLES,
+            syllableLimitFirstThree = true, minPressDurationMs = 500, doubleTapBlockMs = 300)
+        runCurrent()
+        assertTrue(vm.beginPress(1)); now = 499
+        assertFalse(vm.releaseCard(1, card)); runCurrent()
+        assertTrue(practiceCounts.isEmpty())
+        assertTrue(vm.beginPress(2)); vm.cancelPress(2)
+        assertFalse(vm.releaseCard(2, card)); runCurrent()
+        assertTrue(practiceCounts.isEmpty())
+        practiceGate = CompletableDeferred()
+        assertTrue(vm.accessibleCard(card)); runCurrent()
+        now += 1000
+        assertFalse(vm.accessibleCard(card))
+        assertTrue(practiceCounts.isEmpty())
+        practiceGate!!.complete(Unit); runCurrent()
+        assertEquals(1, practiceCounts["card_${card.card.id}"])
+        assertTrue(vm.accessibleCard(card)); runCurrent()
+        assertFalse(vm.accessibleCard(card)); runCurrent()
+        assertEquals(2, practiceCounts["card_${card.card.id}"])
+    }
+
+    @Test fun `silent and hidden message bar selections still limit visual syllables`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(wordSupportMode = WordSupportMode.SYLLABLES,
+            syllableLimitFirstThree = true, doubleTapBlockMs = 0, speakOnCardTap = false,
+            showMessageBar = false, enlargeSpeed = EnlargeSpeed.OFF)
+        runCurrent()
+        repeat(4) { index ->
+            vm.accessibleCard(card); runCurrent()
+            assertEquals(index < 3, vm.uiState.value.showSyllables)
+        }
+        assertTrue(audio.spokenCards.isEmpty())
+        assertTrue(audio.syllableCards.isEmpty())
+        assertTrue(vm.uiState.value.messageItems.isEmpty())
+        assertEquals(3, practiceCounts["card_${card.card.id}"])
+    }
+
+    @Test fun `practice write failure reports error and releases activation lock`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(wordSupportMode = WordSupportMode.SYLLABLES,
+            syllableLimitFirstThree = true, doubleTapBlockMs = 0)
+        runCurrent()
+        practiceError = IOException("storage")
+        assertTrue(vm.accessibleCard(card)); runCurrent()
+        assertNotNull(vm.uiState.value.errorMessage)
+        assertTrue(practiceCounts.isEmpty())
+        assertTrue(audio.syllableCards.isEmpty())
+        assertFalse(vm.uiState.value.showSyllables)
+        practiceError = null
+        assertTrue(vm.accessibleCard(card)); runCurrent()
+        assertTrue(vm.uiState.value.showSyllables)
+        assertEquals(1, practiceCounts["card_${card.card.id}"])
+    }
+
+    @Test fun `missing practice injection cannot silently bypass enabled limit`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(wordSupportMode = WordSupportMode.SYLLABLES,
+            syllableLimitFirstThree = true, doubleTapBlockMs = 0)
+        val unwired = UsageViewModel(repository, audio, TouchInputGuard { now }, haptics::add)
+        store.put("unwired", unwired)
+        runCurrent()
+        assertTrue(unwired.accessibleCard(card)); runCurrent()
+        assertNotNull(unwired.uiState.value.errorMessage)
+        assertFalse(unwired.uiState.value.showSyllables)
+        assertTrue(audio.syllableCards.isEmpty())
+        assertTrue(audio.spokenCards.isEmpty())
     }
 
     @Test fun `syllable display falls back for new cards and prefers explicit forms`() = runTest(dispatcher) {

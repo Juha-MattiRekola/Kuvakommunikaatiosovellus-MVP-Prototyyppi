@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdGeometry
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordFormsParser
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.ContentOrdering
 
 /** Säilytä poistot muokkausistunnon pinossa ja palauta ne käänteisessä järjestyksessä. */
 data class DeletionSnapshot(
@@ -41,6 +42,27 @@ class AacRepository(
     private val hotspots = database.vsdHotspotDao()
 
     override val settings: Flow<AppSettings> = settingsDataStore.settings
+
+    override fun observeImageReferences() = seededFlow { images.observeImageReferences() }
+
+    override suspend fun moveContent(parentId: Long, id: Long, folder: Boolean, delta: Int) = transaction {
+        requireActiveFolder(parentId)
+        val ids = if (folder) folders.orderedChildren(parentId).map { it.id }
+            else cards.orderedCards(parentId).map { it.id }
+        ContentOrdering.move(ids, id, delta).forEachIndexed { order, itemId ->
+            val changed = if (folder) folders.updateSortOrder(itemId, order) else cards.updateSortOrder(itemId, order)
+            check(changed == 1) { "Järjestyksen tallentaminen epäonnistui." }
+        }
+    }
+
+    override suspend fun deleteUnusedLibraryImages(paths: Set<String>, delete: suspend (Set<String>) -> Unit) = transaction {
+        require(paths.isNotEmpty() && paths.all { it.startsWith("images/") }) { "Valitse kirjastosta poistettavat kuvat." }
+        require(paths.intersect(images.referencedMediaPaths().toSet()).isEmpty()) {
+            "Kuva on käytössä tai sen poiston voi vielä kumota. Poista kuva ensin käyttökohteista ja päätä muokkausistunto."
+        }
+        // Viitteiden tarkistus ja poisto estävät rinnakkaisen Room-tallennuksen väliintulon.
+        delete(paths)
+    }
 
     override suspend fun initialize() = seeder.ensureSeeded()
 

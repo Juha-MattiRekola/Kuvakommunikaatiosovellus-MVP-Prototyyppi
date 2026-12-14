@@ -22,6 +22,9 @@
             <action android:name="android.settings.ACCESSIBILITY_SETTINGS" />
         </intent>
         <intent>
+            <action android:name="android.settings.SECURITY_SETTINGS" />
+        </intent>
+        <intent>
             <action android:name="android.settings.SETTINGS" />
         </intent>
     </queries>

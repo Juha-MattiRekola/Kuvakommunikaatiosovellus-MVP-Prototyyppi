@@ -12,7 +12,8 @@ class PurgeDeletedMediaUseCase(
     private val pendingPaths = linkedSetOf<String>()
     /** Kutsu muokkausistunnon päätyttyä, kun poistoja ei enää voi kumota. Virheet välittyvät kutsujalle. */
     suspend operator fun invoke() {
-        pendingPaths += repository.purgeDeleted()
+        // Tallennetut omat kuvat säilyvät Kirjastossasi, vaikka viimeinen kortti poistetaan.
+        pendingPaths += repository.purgeDeleted().filterNot { it.startsWith("images/") }
         withContext(Dispatchers.IO) {
             pendingPaths.toList().forEach { path ->
                 storage.delete(path)

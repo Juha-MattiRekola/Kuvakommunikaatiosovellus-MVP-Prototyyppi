@@ -43,6 +43,9 @@ class UsageViewModel(
     private val inputGuard: TouchInputGuard,
     private val haptic: (AppSettings) -> Unit,
     private val wordFormsParser: WordFormsParser = WordFormsParser,
+    private val consumeSyllablePractice: suspend (String) -> Boolean = {
+        error("Tavutuksen harjoittelulaskuria ei ole yhdistetty.")
+    },
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(UsageUiState())
     val uiState = mutableState.asStateFlow()
@@ -135,7 +138,9 @@ class UsageViewModel(
                 val initialSettings = repository.settings.first()
                 mutableState.update { it.copy(settings = initialSettings) }
                 observe(repository.settings) { settings ->
-                    copy(settings = settings, enlargedCard = enlargedCard.takeUnless {
+                    copy(settings = settings,
+                        showSyllables = showSyllables && settings.wordSupportMode == WordSupportMode.SYLLABLES,
+                        enlargedCard = enlargedCard.takeUnless {
                         settings.enlargeSpeed == EnlargeSpeed.OFF
                     }, enlargedThumbnail = enlargedThumbnail.takeUnless {
                         settings.enlargeSpeed == EnlargeSpeed.OFF
@@ -210,9 +215,9 @@ class UsageViewModel(
                     folderId = folder.folder.id, label = folder.folder.title,
                     bgColor = folder.folder.bgColor, borderColor = folder.folder.textColor,
                     textColor = folder.folder.textColor), folder.coverImages)
-                selectCard(feedback, addToMessage = false) {
-                    audio.speakFolderWithSyllables(folder.folder)
-                }
+                selectCard(feedback, addToMessage = false, practiceKey = "folder_${folder.folder.id}",
+                    normalPlayback = { audio.speakFolder(folder.folder) },
+                    syllablePlayback = { audio.speakFolderWithSyllables(folder.folder) })
             } else {
                 haptic(settings)
                 if (settings.speakOnCardTap) audio.speakFolder(folder.folder)
@@ -230,7 +235,8 @@ class UsageViewModel(
             }
             active.targetId?.let { openFolder(it) }
             selectCard(CardWithImages(active.asFeedbackCard(), emptyList()),
-                addToMessage = active.targetId == null && active.label.isNotBlank(), thumbnail = thumbnail)
+                addToMessage = active.targetId == null && active.label.isNotBlank(), thumbnail = thumbnail,
+                practiceKey = "hotspot_${active.id}")
         }
 
     fun accessibleHotspot(hotspot: VsdHotspotEntity) = accessible { releaseHotspot(it, hotspot) }
@@ -286,9 +292,18 @@ class UsageViewModel(
 
     private suspend fun selectCard(card: CardWithImages, preserveForms: Boolean = false,
         addToMessage: Boolean = true, thumbnail: VsdThumbnail? = null,
+        practiceKey: String = "card_${card.card.id}",
+        normalPlayback: (suspend () -> Unit)? = null,
         syllablePlayback: (suspend () -> Unit)? = null) {
         val settings = uiState.value.settings
         cancelMessagePlayback()
+        val showSyllables = try {
+            settings.wordSupportMode == WordSupportMode.SYLLABLES &&
+                (!settings.syllableLimitFirstThree || consumeSyllablePractice(practiceKey))
+        } catch (error: IOException) {
+            report("Harjoittelukerran tallentaminen epäonnistui.", error)
+            return
+        }
         var syllableCount = 0
         val forms = try {
             val parsed = wordFormsParser.parse(card.card.wordForms)
@@ -296,7 +311,8 @@ class UsageViewModel(
                 card.card.speechText?.takeIf(String::isNotBlank) ?: card.card.label, parsed,
             )
             syllableCount = words.sumOf { it.size }
-            parsed.copy(syllables = FinnishSyllabifier.display(words),
+            parsed.copy(syllables = if (settings.wordSupportMode == WordSupportMode.SYLLABLES && !showSyllables)
+                "" else FinnishSyllabifier.display(words),
                 inflections = parsed.inflections.map(String::trim).filter(String::isNotBlank).distinct())
         } catch (error: IllegalArgumentException) {
             report("Sanan muotoja ei voitu näyttää.", error)
@@ -311,6 +327,7 @@ class UsageViewModel(
                 pendingMessage = MessageItem(card, thumbnail).takeIf { pending },
                 supportedCard = if (preserveForms) it.supportedCard else card,
                 wordForms = if (preserveForms) it.wordForms else forms,
+                showSyllables = showSyllables,
             )
         }
         enlargement?.cancel()
@@ -320,7 +337,7 @@ class UsageViewModel(
             EnlargeSpeed.FAST -> 450L
             EnlargeSpeed.OFF -> 0L
         }
-        val syllableSpeech = settings.wordSupportMode == WordSupportMode.SYLLABLES && settings.speakOnCardTap
+        val syllableSpeech = showSyllables && settings.speakOnCardTap
         val duration = if (baseDuration > 0 && syllableSpeech)
             syllableEnlargeDurationMs(baseDuration, syllableCount).coerceAtMost(MAX_SYLLABLE_WAIT_MS)
             else baseDuration
@@ -335,9 +352,9 @@ class UsageViewModel(
         }
         haptic(settings)
         if (settings.speakOnCardTap) {
-            if (settings.wordSupportMode == WordSupportMode.SYLLABLES) {
+            if (showSyllables) {
                 if (syllablePlayback != null) syllablePlayback() else audio.speakCardWithSyllables(card.card)
-            } else audio.speakCard(card.card)
+            } else if (normalPlayback != null) normalPlayback() else audio.speakCard(card.card)
         }
     }
 
@@ -363,7 +380,7 @@ class UsageViewModel(
             it.copy(currentFolderId = id, folderBackStack = history, isLoading = true,
                 currentFolder = null, folders = emptyList(), cards = emptyList(), hotspots = emptyList(),
                 supportedCard = null, wordForms = WordForms(), enlargedCard = null, enlargedThumbnail = null,
-                pendingMessage = null)
+                pendingMessage = null, showSyllables = false)
         }
         folderId.value = id
     }
@@ -426,7 +443,7 @@ class UsageViewModel(
         mutableState.update {
             it.copy(messageItems = emptyList(), isMessageFlipped = false,
                 supportedCard = null, wordForms = WordForms(), enlargedCard = null, enlargedThumbnail = null, errorMessage = null,
-                categoriesVisible = false, pendingMessage = null)
+                categoriesVisible = false, pendingMessage = null, showSyllables = false)
         }
         goHome()
     }

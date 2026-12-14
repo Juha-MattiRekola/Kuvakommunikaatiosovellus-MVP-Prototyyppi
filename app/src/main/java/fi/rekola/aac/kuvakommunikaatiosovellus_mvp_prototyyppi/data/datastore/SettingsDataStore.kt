@@ -11,7 +11,9 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONObject
 
 val Context.aacSettingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "aac_settings")
 
@@ -19,8 +21,43 @@ class SettingsDataStore(private val dataStore: DataStore<Preferences>) {
     val settings: Flow<AppSettings> = dataStore.data.map(::read)
 
     suspend fun update(transform: (AppSettings) -> AppSettings) {
+        updateSettings(null, transform)
+    }
+
+    suspend fun consumeSyllablePractice(key: String): Boolean {
+        require(key.matches(Regex("(card|folder|hotspot)_[0-9]+"))) { "Harjoittelun tunniste on virheellinen." }
+        var accepted = false
+        dataStore.edit { preferences ->
+            val counts = JSONObject(preferences[Keys.syllablePracticeCounts] ?: "{}")
+            val previous = counts.optInt(key, 0).coerceIn(0, 3)
+            accepted = previous < 3
+            if (accepted) {
+                counts.put(key, previous + 1)
+                preferences[Keys.syllablePracticeCounts] = counts.toString()
+            }
+        }
+        return accepted
+    }
+
+    suspend fun resetSyllablePractice() {
+        dataStore.edit { it.remove(Keys.syllablePracticeCounts) }
+    }
+
+    suspend fun practiceCountsSnapshot(): String =
+        dataStore.data.first()[Keys.syllablePracticeCounts] ?: "{}"
+
+    // Restore settings and the content-specific counters in the same DataStore write.
+    suspend fun restoreSettings(settings: AppSettings, practiceCounts: String = "{}") {
+        updateSettings(practiceCounts) { settings }
+    }
+
+    private suspend fun updateSettings(
+        practiceCounts: String?,
+        transform: (AppSettings) -> AppSettings,
+    ) {
         dataStore.edit { preferences ->
             val settings = transform(read(preferences))
+            if (practiceCounts != null) preferences[Keys.syllablePracticeCounts] = practiceCounts
             preferences[Keys.portraitColumns] = settings.portraitColumns
             preferences[Keys.landscapeColumns] = settings.landscapeColumns
             preferences[Keys.showMessageBar] = settings.showMessageBar
@@ -36,6 +73,7 @@ class SettingsDataStore(private val dataStore: DataStore<Preferences>) {
             preferences[Keys.globalSpeechPitch] = settings.globalSpeechPitch
             preferences[Keys.speakOnCardTap] = settings.speakOnCardTap
             preferences[Keys.wordSupportMode] = settings.wordSupportMode.name
+            preferences[Keys.syllableLimitFirstThree] = settings.syllableLimitFirstThree
             preferences[Keys.editProtectionType] = settings.editProtectionType.name
             preferences[Keys.editPinCode] = settings.editPinCode
             preferences[Keys.keepScreenOnMode] = settings.keepScreenOnMode.name
@@ -70,6 +108,7 @@ class SettingsDataStore(private val dataStore: DataStore<Preferences>) {
             speakOnCardTap = preferences[Keys.speakOnCardTap] ?: defaults.speakOnCardTap,
             wordSupportMode = preferences[Keys.wordSupportMode]?.let { enumValueOf<WordSupportMode>(it) }
                 ?: defaults.wordSupportMode,
+            syllableLimitFirstThree = preferences[Keys.syllableLimitFirstThree] ?: defaults.syllableLimitFirstThree,
             editProtectionType = preferences[Keys.editProtectionType]?.let { enumValueOf<EditProtectionType>(it) }
                 ?: defaults.editProtectionType,
             editPinCode = preferences[Keys.editPinCode] ?: defaults.editPinCode,
@@ -102,6 +141,8 @@ class SettingsDataStore(private val dataStore: DataStore<Preferences>) {
         val globalSpeechPitch = floatPreferencesKey("global_speech_pitch")
         val speakOnCardTap = booleanPreferencesKey("speak_on_card_tap")
         val wordSupportMode = stringPreferencesKey("word_support_mode")
+        val syllableLimitFirstThree = booleanPreferencesKey("syllable_limit_first_three")
+        val syllablePracticeCounts = stringPreferencesKey("syllable_practice_counts")
         val editProtectionType = stringPreferencesKey("edit_protection_type")
         val editPinCode = stringPreferencesKey("edit_pin_code")
         val keepScreenOnMode = stringPreferencesKey("keep_screen_on_mode")

@@ -149,6 +149,28 @@ class SettingsScreenTest {
         compose.onNodeWithText("Takaisin", substring = false).assertIsDisplayed()
     }
 
+    @Test fun quickGuideKeepsCloseVisibleWhileContentScrolls() {
+        compose.onNodeWithText("Pikaohje", substring = false).performScrollTo().performClick()
+        compose.onNodeWithText("Symbon pikaohje").assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        compose.onNodeWithText("Sulje ohje").assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        compose.onNodeWithText("Varmuuskopioi turvallisesti").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Sulje ohje").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Symbon pikaohje").assertDoesNotExist()
+        compose.onNodeWithText("Takaisin", substring = false).assertIsDisplayed()
+    }
+
+    @Test fun practiceLimitSwitchPersistsAndResetIsAccessible() {
+        compose.onNodeWithText("Tavuta vain kolme ensimmäistä kertaa").performScrollTo()
+            .assertIsOff().assertHeightIsAtLeast(48.dp).performClick()
+        compose.waitUntil(10_000) { usage.uiState.value.settings.syllableLimitFirstThree }
+        compose.onNodeWithText("Nollaa tavutuksen harjoittelukerrat").performScrollTo()
+            .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
+        compose.onNodeWithText("Tavutuksen harjoittelukerrat nollattiin.").assertExists()
+        assertTrue(usage.uiState.value.settings.syllableLimitFirstThree)
+    }
+
     private fun backToEditor() {
         compose.onNodeWithText("Takaisin", substring = false).performClick()
         compose.onNodeWithText("Muokkaustila", substring = false).assertIsDisplayed()

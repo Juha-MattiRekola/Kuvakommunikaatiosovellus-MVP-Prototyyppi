@@ -22,6 +22,36 @@ class MediaStorageManagerTest {
 
     private fun storage() = MediaStorageManager(temporary.root)
 
+    @Test fun libraryListsOnlyReadableImagesIncludingRestoredSubdirectories() {
+        val storage = storage()
+        fun image(path: String, bytes: String) {
+            storage.resolve(path).apply { parentFile!!.mkdirs(); writeText(bytes) }
+        }
+        image("images/one.jpg", "valid")
+        image("images/restore_123/two.png", "valid")
+        image("images/empty.jpg", "")
+        image("images/broken.jpg", "broken")
+        image("images/partial.tmp", "valid")
+        image("audio/not-image.jpg", "valid")
+        assertEquals(listOf("images/one.jpg", "images/restore_123/two.png"),
+            storage.listImages { it.readText() == "valid" })
+    }
+
+    @Test fun libraryDeletionValidatesEntireSelectionAndNeverDeletesAudioOrDirectories() {
+        val storage = storage()
+        val image = storage.copyImage(ByteArrayInputStream(byteArrayOf(1)), "jpg")
+        val audio = storage.createAudioPath()
+        assertThrows(IllegalArgumentException::class.java) { storage.deleteLibraryImages(setOf(image, audio)) }
+        assertTrue(storage.resolve(image).exists())
+        assertTrue(storage.resolve(audio).exists())
+        storage.resolve("images/folder").mkdirs()
+        assertThrows(IllegalArgumentException::class.java) { storage.deleteLibraryImages(setOf(image, "images/folder")) }
+        assertTrue(storage.resolve(image).exists())
+        storage.deleteLibraryImages(setOf(image))
+        assertFalse(storage.resolve(image).exists())
+        assertTrue(storage.resolve(audio).exists())
+    }
+
     @Test
     fun recordingPathsAreUniqueRelativeReservedAndResolvable() {
         val storage = storage()

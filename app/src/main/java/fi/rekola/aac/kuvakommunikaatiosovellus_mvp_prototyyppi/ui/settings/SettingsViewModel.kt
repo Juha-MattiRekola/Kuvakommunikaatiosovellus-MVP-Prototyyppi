@@ -33,6 +33,9 @@ class SettingsViewModel(
     private val restoreArchive: suspend (InputStream) -> Unit,
     private val onRestored: () -> Unit = {},
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val resetSyllablePractice: suspend () -> Unit = {
+        error("Tavutuksen harjoittelulaskuria ei ole yhdistetty.")
+    },
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(SettingsUiState())
     val uiState = mutableState.asStateFlow()
@@ -43,6 +46,7 @@ class SettingsViewModel(
     private var protectionRevision = 0
     private var writeFailureRevision = 0
     private var timeFeedbackJob: Job? = null
+    private var practiceFeedbackJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -190,6 +194,20 @@ class SettingsViewModel(
         )
     }
 
+    fun resetPracticeCounts() {
+        if (!uiState.value.canEdit) return
+        practiceFeedbackJob?.cancel()
+        mutableState.update { it.copy(practiceResetSaved = false) }
+        runOperation(SettingsOperation.RESET_PRACTICE) {
+            resetSyllablePractice()
+            mutableState.update { it.copy(practiceResetSaved = true, message = "Tavutuksen harjoittelukerrat nollattiin.") }
+            practiceFeedbackJob = viewModelScope.launch {
+                delay(900)
+                mutableState.update { it.copy(practiceResetSaved = false) }
+            }
+        }
+    }
+
     fun leaveSettings(onBack: () -> Unit) {
         if (!uiState.value.canGoBack) return
         runOperation(SettingsOperation.STOP_AUDIO, requiresSettings = false) {
@@ -265,6 +283,7 @@ class SettingsViewModel(
                     SettingsOperation.EXPORT -> "Varmuuskopion tallentaminen epäonnistui."
                     SettingsOperation.RESTORE -> "Varmuuskopion palauttaminen epäonnistui."
                     SettingsOperation.STOP_AUDIO -> "Puheen pysäyttäminen epäonnistui."
+                    SettingsOperation.RESET_PRACTICE -> "Harjoittelukertojen nollaaminen epäonnistui."
                 }
                 reportFailure(prefix, error)
             } finally {

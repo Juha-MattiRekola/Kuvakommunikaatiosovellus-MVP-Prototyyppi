@@ -41,6 +41,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordForms
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordFormsParser
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.NamedImage
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.SymbolSuggestionEngine
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.audio.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.media.MediaStorageManager
@@ -65,11 +67,23 @@ fun CardFolderEditorScreen(
     val recording by recorder.state.collectAsStateWithLifecycle()
     val playback by audio.state.collectAsStateWithLifecycle()
     var symbols by remember { mutableStateOf(false) }
+    var library by remember { mutableStateOf(false) }
     var camera by remember { mutableStateOf(false) }
     var crop by remember { mutableStateOf(false) }
     val multiple = state.pendingImages
     var recordingRequested by remember { mutableStateOf(false) }
     val blocked = state.busy || recording.isRecording
+    var availableImages by remember { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(state.imageReferences) {
+        vm.interruptMedia("Omien kuvaehdotusten lukeminen epäonnistui.") {
+            availableImages = withContext(kotlinx.coroutines.Dispatchers.IO) { storage.listImages().toSet() }
+        }
+    }
+    val suggestions = remember(draft.label, state.imageReferences, availableImages) {
+        SymbolSuggestionEngine.suggest(draft.label, state.imageReferences
+            .filter { !it.isDeleted && (it.imagePath.startsWith("icon:") || it.imagePath in availableImages) }
+            .map { NamedImage(it.label, it.imagePath) })
+    }
     fun preview() {
         input.dismiss()
         vm.mediaAction("Esikuuntelu epäonnistui.") {
@@ -101,6 +115,15 @@ fun CardFolderEditorScreen(
             }
         }
     }
+    LaunchedEffect(state.requestedImageSource) {
+        when (state.requestedImageSource) {
+            EditorImageSource.SYMBOLS -> symbols = true
+            EditorImageSource.CAMERA -> camera = true
+            EditorImageSource.GALLERY -> gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            null -> Unit
+        }
+        vm.consumeImageSource()
+    }
     fun save() {
         input.dismiss()
         vm.saveEditor {
@@ -119,6 +142,7 @@ fun CardFolderEditorScreen(
         when {
             camera -> camera = false
             symbols -> symbols = false
+            library -> library = false
             crop -> crop = false
             multiple.isNotEmpty() -> vm.dismissPendingImages()
             else -> save()
@@ -176,6 +200,26 @@ fun CardFolderEditorScreen(
                 Modifier.fillMaxWidth().then(input.fieldModifier()), singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = input.keyboardActions,
                 enabled = !blocked, label = { Text("Tekstivastine") }, supportingText = { Text("Kirjoita kortin tai kansion nimi.") })
+            if (suggestions.isNotEmpty()) {
+                Text("Ehdotetut kuvat", style = MaterialTheme.typography.titleSmall)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(suggestions, key = { _, image -> image.imagePath }) { _, image ->
+                        Surface(
+                            onClick = {
+                                input.dismiss()
+                                vm.updateDraft { it.copy(images = emptyList(), selectedImageIndex = 0) }
+                                vm.addImages(listOf(image.imagePath), newlyCreated = false)
+                            },
+                            enabled = !blocked, modifier = Modifier.size(64.dp)
+                                .semantics { contentDescription = "Valitse kuva: ${image.label}" },
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface),
+                        ) {
+                            AacImage(listOf(fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvaresurssiEntity(
+                                cardId = 0, imagePath = image.imagePath)), Modifier.padding(4.dp))
+                        }
+                    }
+                }
+            }
             draft.card?.let { card ->
                 OutlinedTextField(card.speechText.orEmpty(),
                     { vm.updateDraft { d -> d.copy(card = card.copy(speechText = it.ifBlank { null })) } },
@@ -185,6 +229,7 @@ fun CardFolderEditorScreen(
             }
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 EditButton("Symbolikirjasto", Icons.Default.Category, !blocked, Modifier.fillMaxWidth()) { symbols = true }
+                EditButton("Kirjastosi", Icons.Default.Collections, !blocked, Modifier.fillMaxWidth()) { library = true }
                 EditButton("Galleria", Icons.Default.PhotoLibrary, !blocked, Modifier.fillMaxWidth()) {
                     gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }
@@ -306,6 +351,11 @@ fun CardFolderEditorScreen(
         vm.addImages(listOf("icon:${symbol.id}"))
         if (draft.label.isBlank()) vm.updateDraft { it.withLabel(symbol.label) }
         symbols = false
+    }
+    if (library) UserImageLibraryDialog(state, vm, { library = false }) { paths ->
+        if (paths.size > 1 && draft.card?.id == 0L) vm.offerImages(paths, newlyCreated = false)
+        else vm.addImages(paths, newlyCreated = false)
+        library = false
     }
     if (multiple.isNotEmpty()) AlertDialog(onDismissRequest = vm::dismissPendingImages,
         title = { Text("Valitsit useita kuvia") },
@@ -482,12 +532,17 @@ private fun WordFormFields(draft: ContentDraft, vm: EditViewModel, enabled: Bool
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = input.keyboardActions,
         enabled = enabled, label = { Text("Tavutus (esimerkiksi ve-si)") })
     var inflections by remember { mutableStateOf(forms.inflections.joinToString(", ")) }
+    LaunchedEffect(forms.inflections) {
+        if (inflections.split(',').map(String::trim).filter(String::isNotBlank) != forms.inflections)
+            inflections = forms.inflections.joinToString(", ")
+    }
     OutlinedTextField(inflections, {
         inflections = it
         change(forms.copy(inflections = it.split(',').map(String::trim).filter(String::isNotEmpty)))
     }, Modifier.fillMaxWidth().then(input.fieldModifier()), enabled = enabled, singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = input.keyboardActions,
         label = { Text("Taivutusmuodot pilkulla erotettuina") })
+    WordSuggestionButtons(draft.label, forms, enabled, ::change)
 }
 
 private fun timestamp(ms: Long): String = "%d:%02d.%01d".format(ms / 60_000, ms / 1000 % 60, ms / 100 % 10)

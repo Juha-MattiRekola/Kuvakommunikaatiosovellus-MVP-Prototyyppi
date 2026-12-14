@@ -9,6 +9,7 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.TouchInputGuard
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdHotspotCoords
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.ContentOrdering
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -27,6 +28,7 @@ class EditViewModelTest {
     private val store = ViewModelStore()
     private val repository = FakeEditRepository()
     private val deletedFiles = mutableSetOf<String>()
+    private val libraryFiles = mutableListOf<String>()
     private var cleanupFails = false
     private lateinit var vm: EditViewModel
 
@@ -35,11 +37,94 @@ class EditViewModelTest {
         vm = EditViewModel(repository, repository::purge, { paths ->
             if (cleanupFails) throw IOException("Tiedoston poistaminen epäonnistui.")
             deletedFiles += paths
-        }, TouchInputGuard { 0L })
+            libraryFiles.removeAll(paths)
+        }, TouchInputGuard { 0L }, listLibraryImages = { libraryFiles.toList() })
         store.put("edit", vm)
     }
     @After fun tearDown() { store.clear(); Dispatchers.resetMain() }
     private fun start() { vm.startSession(2); }
+
+    @Test fun `ordering cards and folders persists through reopening edit session`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.moveContent(11, false, -1); runCurrent()
+        assertEquals(listOf(11L, 10L), vm.uiState.value.cards.map { it.card.id })
+        assertEquals(listOf(0, 1), vm.uiState.value.cards.map { it.card.sortOrder })
+        vm.newContent(true); vm.updateDraft { it.withLabel("Toinen kansio") }; vm.saveEditor(); runCurrent()
+        val second = vm.uiState.value.folders.last().folder.id
+        vm.moveContent(second, true, -1); runCurrent()
+        assertEquals(listOf(second, 3L), vm.uiState.value.folders.map { it.folder.id })
+        vm.exit {}; runCurrent(); start(); runCurrent()
+        assertEquals(listOf(11L, 10L), vm.uiState.value.cards.map { it.card.id })
+        assertEquals(listOf(second, 3L), vm.uiState.value.folders.map { it.folder.id })
+        vm.moveContent(12, false, -1); runCurrent()
+        assertNotNull(vm.uiState.value.errorMessage)
+        assertEquals(listOf(11L, 10L), vm.uiState.value.cards.map { it.card.id })
+    }
+
+    @Test fun `library deduplicates excludes drafts and preserves reused images on cancel`() = runTest(dispatcher) {
+        libraryFiles += listOf("images/saved.jpg", "images/saved.jpg", "images/new.jpg")
+        start(); runCurrent()
+        vm.newContent(false); vm.addImages(listOf("images/new.jpg"))
+        vm.loadLibrary(); runCurrent()
+        assertEquals(listOf("images/saved.jpg"), vm.uiState.value.libraryImages)
+        vm.addImages(listOf("images/saved.jpg"), newlyCreated = false)
+        vm.cancelEditor(); runCurrent()
+        assertTrue("images/new.jpg" in deletedFiles)
+        assertFalse("images/saved.jpg" in deletedFiles)
+        vm.newContent(false)
+        vm.offerImages(listOf("images/saved.jpg", "images/another.jpg"), newlyCreated = false)
+        vm.attachPendingImages(true); vm.cancelEditor(); runCurrent()
+        assertFalse("images/saved.jpg" in deletedFiles)
+        assertFalse("images/another.jpg" in deletedFiles)
+    }
+
+    @Test fun `library deletion rejects saved deleted and draft references and allows only unused images`() = runTest(dispatcher) {
+        libraryFiles += listOf("images/shared.jpg", "images/free.jpg")
+        repository.cards.update { rows -> rows.map { if (it.card.id == 10L)
+            it.copy(images = listOf(KuvaresurssiEntity(cardId = 10, imagePath = "images/shared.jpg"))) else it } }
+        start(); runCurrent(); vm.loadLibrary(); runCurrent()
+        vm.deleteLibraryImages(setOf("images/shared.jpg", "images/free.jpg")); runCurrent()
+        assertTrue(deletedFiles.isEmpty())
+        assertNotNull(vm.uiState.value.errorMessage)
+        vm.dropOnTrash(10, false); runCurrent()
+        vm.deleteLibraryImages(setOf("images/shared.jpg")); runCurrent()
+        assertTrue(deletedFiles.isEmpty())
+        vm.newContent(false); vm.addImages(listOf("images/free.jpg"), newlyCreated = false)
+        vm.deleteLibraryImages(setOf("images/free.jpg")); runCurrent()
+        assertTrue(deletedFiles.isEmpty())
+        vm.cancelEditor(); runCurrent()
+        vm.deleteLibraryImages(setOf("images/free.jpg")); runCurrent()
+        assertEquals(setOf("images/free.jpg"), deletedFiles)
+        assertEquals(listOf("images/shared.jpg"), vm.uiState.value.libraryImages)
+        vm.deleteLibraryImages(setOf("audio/not-image.m4a")); runCurrent()
+        assertEquals(setOf("images/free.jpg"), deletedFiles)
+    }
+
+    @Test fun `saved images stay in library after last attachment is removed`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.newContent(false); vm.updateDraft { it.withLabel("Oma") }
+        vm.addImages(listOf("images/retained.jpg")); vm.saveEditor(); runCurrent()
+        val id = repository.cards.value.last().card.id
+        vm.editCards(listOf(id)); runCurrent()
+        vm.removeSelectedImage(); vm.saveEditor(); runCurrent()
+        vm.exit {}; runCurrent()
+        assertFalse("images/retained.jpg" in deletedFiles)
+    }
+
+    @Test fun `trash drop removes only dragged item with multilevel undo`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.selectCard(11)
+        vm.dropOnTrash(10, false); runCurrent()
+        assertTrue(repository.cards.value.first { it.card.id == 10L }.card.isDeleted)
+        assertFalse(repository.cards.value.first { it.card.id == 11L }.card.isDeleted)
+        vm.dropOnTrash(3, true); runCurrent()
+        assertEquals(2, vm.uiState.value.undoCount)
+        vm.undoDeletion(); runCurrent()
+        assertFalse(repository.folders.value.first { it.folder.id == 3L }.folder.isDeleted)
+        vm.undoDeletion(); runCurrent()
+        assertTrue(repository.cards.value.none { it.card.isDeleted })
+        assertTrue(deletedFiles.isEmpty())
+    }
 
     @Test fun `rotating selected layer preserves others and cancel removes only new image`() = runTest(dispatcher) {
         start(); runCurrent()
@@ -506,6 +591,27 @@ class EditViewModelTest {
 }
 
 private class FakeEditRepository : EditRepository {
+    override fun observeImageReferences() = combine(cards, folders) { cards, folders ->
+        cards.flatMap { row -> row.images.map { ImageReference(it.imagePath, row.card.label, row.card.isDeleted) } } +
+            folders.flatMap { row -> row.images.map { ImageReference(it.imagePath, row.folder.title, row.folder.isDeleted) } +
+                listOfNotNull(row.folder.vsdBgPath?.let { ImageReference(it, row.folder.title, row.folder.isDeleted) }) }
+    }
+    override suspend fun deleteUnusedLibraryImages(paths: Set<String>, delete: suspend (Set<String>) -> Unit) {
+        require(paths.all { it.startsWith("images/") } && paths.intersect(references()).isEmpty())
+        delete(paths)
+    }
+    override suspend fun moveContent(parentId: Long, id: Long, folder: Boolean, delta: Int) {
+        val ids = if (folder) observeChildren(parentId).first().map { it.folder.id }
+            else cards.value.filter { it.card.folderId == parentId && !it.card.isDeleted }
+                .sortedWith(compareBy({ it.card.sortOrder }, { it.card.id })).map { it.card.id }
+        val positions = ContentOrdering.move(ids, id, delta).withIndex().associate { it.value to it.index }
+        if (folder) folders.update { rows -> rows.map { row -> positions[row.folder.id]?.let {
+            row.copy(folder = row.folder.copy(sortOrder = it))
+        } ?: row } }
+        else cards.update { rows -> rows.map { row -> positions[row.card.id]?.let {
+            row.copy(card = row.card.copy(sortOrder = it))
+        } ?: row } }
+    }
     val hotspots = MutableStateFlow(emptyList<VsdHotspotEntity>())
     override fun observeHotspots(folderId: Long) = hotspots.map { rows ->
         rows.filter { it.folderId == folderId && !it.isDeleted }.sortedWith(compareBy({ it.scanIndex }, { it.id }))
@@ -547,11 +653,13 @@ private class FakeEditRepository : EditRepository {
     override suspend fun initialize() = Unit
     override fun observeChildren(parentId: Long?) = folders.map { rows ->
         rows.filter { !it.folder.isDeleted && it.folder.parentId == parentId }
+            .sortedWith(compareBy({ it.folder.sortOrder }, { it.folder.id }))
     }
     override fun observeActiveFolders() = folders.map { rows -> rows.filterNot { it.folder.isDeleted } }
     override fun observeFolder(id: Long) = folders.map { rows -> rows.firstOrNull { it.folder.id == id && !it.folder.isDeleted } }
     override fun observeFolderCards(folderId: Long) = cards.map { rows ->
         rows.filter { it.card.folderId == folderId && !it.card.isDeleted && !it.card.isCoreWord }
+            .sortedWith(compareBy({ it.card.sortOrder }, { it.card.id }))
     }
     override fun observeCoreWords() = cards.map { rows -> rows.filter { it.card.isCoreWord && !it.card.isDeleted } }
     override fun observeCard(id: Long) = cards.map { rows -> rows.firstOrNull { it.card.id == id && !it.card.isDeleted } }

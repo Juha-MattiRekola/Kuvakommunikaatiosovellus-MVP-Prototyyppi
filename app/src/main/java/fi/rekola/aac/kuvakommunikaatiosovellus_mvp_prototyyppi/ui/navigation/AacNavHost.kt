@@ -91,6 +91,7 @@ fun AacNavHost(viewModel: UsageViewModel, editViewModel: EditViewModel, containe
                         SettingsViewModel(
                             settings = container.repository.settings,
                             updateSettings = container.repository::updateSettings,
+                            resetSyllablePractice = container.settingsDataStore::resetSyllablePractice,
                             audio = container.audioFeedbackService,
                             exportArchive = container.backupArchiveService::exportArchive,
                             restoreArchive = {

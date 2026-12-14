@@ -57,6 +57,7 @@ fun VsdEditorScreen(
     val playback by audio.state.collectAsStateWithLifecycle()
     var camera by remember { mutableStateOf(false) }
     var symbols by remember { mutableStateOf(false) }
+    var library by remember { mutableStateOf(false) }
     var cover by remember { mutableStateOf(false) }
     var tool by remember { mutableStateOf<String?>(null) }
     var points by remember { mutableStateOf(emptyList<VsdPoint>()) }
@@ -141,6 +142,7 @@ fun VsdEditorScreen(
         when {
             camera -> camera = false
             symbols -> symbols = false
+            library -> library = false
             chooseTarget -> chooseTarget = false
             selected != null -> closePanel()
             adjusting != null -> { selectedId = adjusting.id; adjustingId = null }
@@ -170,6 +172,7 @@ fun VsdEditorScreen(
                     gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }
                 EditButton("Ota taustakuva kameralla", Icons.Default.CameraAlt, !blocked, Modifier.fillMaxWidth()) { camera = true }
+                EditButton("Taustakuva Kirjastostasi", Icons.Default.Collections, !blocked, Modifier.fillMaxWidth()) { library = true }
                 EditButton("Taustakuva symbolikirjastosta", Icons.Default.Category, !blocked, Modifier.fillMaxWidth()) {
                     cover = false; symbols = true
                 }
@@ -297,6 +300,10 @@ fun VsdEditorScreen(
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
     }
+    if (library) UserImageLibraryDialog(state, vm, { library = false }, singleSelection = true) { paths ->
+        vm.setVsdBackground(paths.single(), newlyCreated = false)
+        library = false
+    }
     if (symbols) InternalSymbolPicker({ symbols = false }) {
         if (cover) {
             vm.updateDraft { draft -> draft.copy(images = emptyList()) }
@@ -330,6 +337,10 @@ fun VsdEditorScreen(
                 } else {
                     key(selected.id) {
                         var inflections by remember { mutableStateOf(forms.inflections.joinToString(", ")) }
+                        LaunchedEffect(forms.inflections) {
+                            if (inflections.split(',').map(String::trim).filter(String::isNotBlank) != forms.inflections)
+                                inflections = forms.inflections.joinToString(", ")
+                        }
                         OutlinedTextField(inflections, { value ->
                             inflections = value
                             vm.updateHotspot(selected.id) { it.copy(wordForms = WordFormsParser.format(
@@ -345,6 +356,9 @@ fun VsdEditorScreen(
                         label = { Text("Tavutus (esimerkiksi ve-si)") },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = panelInput.keyboardActions)
+                }
+                if (forms != null) WordSuggestionButtons(selected.label, forms, !blocked) { value ->
+                    vm.updateHotspot(selected.id) { it.copy(wordForms = WordFormsParser.format(value)) }
                 }
                 Text(if (selected.audioPath == null) "Äänivastine: suomenkielinen puhesynteesi" else "Äänivastine: oma äänite")
                 (recording.errorMessage ?: playback.errorMessage)?.let { Text(it, color = MaterialTheme.colorScheme.error) }

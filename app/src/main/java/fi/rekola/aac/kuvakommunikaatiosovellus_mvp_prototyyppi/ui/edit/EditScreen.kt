@@ -6,6 +6,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -17,9 +19,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
@@ -30,10 +38,36 @@ import kotlin.math.roundToInt
 fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSettings: () -> Unit) {
     var add by remember { mutableStateOf(false) }
     var move by remember { mutableStateOf(false) }
+    var library by remember { mutableStateOf(false) }
+    var libraryImage by remember { mutableStateOf<String?>(null) }
+    var dragged by remember { mutableStateOf<Pair<Long, Boolean>?>(null) }
+    var dragPosition by remember { mutableStateOf(Offset.Zero) }
+    var dragStart by remember { mutableStateOf(Offset.Zero) }
+    var trashBounds by remember { mutableStateOf<Rect?>(null) }
+    val touchSlop = LocalViewConfiguration.current.touchSlop
+    val overTrash = dragged != null && (dragPosition - dragStart).getDistance() > touchSlop &&
+        trashBounds?.contains(dragPosition) == true
+    fun dragActions(id: Long, folder: Boolean, origin: Offset) = TileDragActions(
+        start = { if (!state.busy) {
+            dragged = id to folder; dragPosition = origin + it; dragStart = dragPosition
+        } },
+        move = { dragPosition = origin + it },
+        end = {
+            if (dragged != null) {
+                if ((dragPosition - dragStart).getDistance() > touchSlop &&
+                    trashBounds?.contains(dragPosition) == true) vm.dropOnTrash(id, folder)
+                else if (folder) vm.selectFolder(id) else vm.selectCard(id)
+            }
+            dragged = null
+        },
+        cancel = { dragged = null },
+    )
     var x by rememberSaveable { mutableFloatStateOf(0f) }
     var y by rememberSaveable { mutableFloatStateOf(0f) }
     BackHandler {
         if (add) add = false
+        else if (library) library = false
+        else if (state.arranging) vm.toggleArranging()
         else if (state.selectionMode) vm.clearSelection()
         else if (state.canGoBack) vm.goBack()
         else vm.exit(onExit)
@@ -46,6 +80,8 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
             EditButton("Kumoa (${state.undoCount})", Icons.AutoMirrored.Filled.Undo,
                 state.undoCount > 0 && !state.busy, onClick = vm::undoDeletion)
             EditButton("Asetukset", Icons.Default.Settings, !state.busy, onClick = onSettings)
+            EditButton(if (state.arranging) "Valmis järjestely" else "Järjestä", Icons.Default.SwapVert,
+                !state.busy, onClick = vm::toggleArranging)
         }
         Text(state.currentFolder?.folder?.title ?: "Ladataan kansiota", Modifier.padding(12.dp),
             style = MaterialTheme.typography.titleLarge)
@@ -53,7 +89,8 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
             "Muokkaa tilannekuvaa ja alueita", Icons.Default.Edit, !state.busy,
             Modifier.fillMaxWidth().padding(horizontal = 12.dp),
         ) { vm.editFolder(state.currentFolderId) }
-        Text("Avaa kansio painamalla. Muokkaa tuplapainalluksella. Valitse pitkällä painalluksella.",
+        Text(if (state.arranging) "Siirrä painikkeilla. Kansiot ja kortit järjestetään omissa ryhmissään."
+            else "Avaa kansio painamalla. Muokkaa tuplapainalluksella. Valitse pitkällä painalluksella tai raahaa roskakoriin.",
             Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
         state.errorMessage?.let { message ->
             Text(message, Modifier.padding(12.dp).semantics { liveRegion = LiveRegionMode.Polite },
@@ -74,21 +111,38 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
             LazyVerticalGrid(GridCells.Adaptive(128.dp), Modifier.fillMaxSize().testTag("edit-grid"),
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 88.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(state.folders, key = { "folder:${it.folder.id}" }) { folder ->
+                itemsIndexed(state.folders, key = { _, row -> "folder:${row.folder.id}" }) { index, folder ->
                     val id = folder.folder.id
-                    FolderTile(folder, editActivation(vm) {
-                        if (state.selectionMode) vm.selectFolder(id) else vm.openFolder(id)
-                    }, 0, Modifier.height(190.dp),
-                        TileEditActions({ vm.editFolder(id) }, { vm.selectFolder(id) }, id in state.selectedFolders))
+                    var origin by remember { mutableStateOf(Offset.Zero) }
+                    Column {
+                        FolderTile(folder, editActivation(vm) {
+                            if (state.selectionMode) vm.selectFolder(id) else vm.openFolder(id)
+                        }, 0, Modifier.height(190.dp).onGloballyPositioned { origin = it.positionInRoot() },
+                            TileEditActions({ vm.editFolder(id) }, { vm.selectFolder(id) },
+                                id in state.selectedFolders || dragged == (id to true),
+                                dragActions(id, true, origin)))
+                        if (state.arranging) OrderButtons(folder.folder.title, index, state.folders.size, !state.busy) {
+                            vm.moveContent(id, true, it)
+                        }
+                    }
                 }
-                items(state.cards, key = { "card:${it.card.id}" }) { card ->
+                itemsIndexed(state.cards, key = { _, row -> "card:${row.card.id}" }) { index, card ->
                     val id = card.card.id
-                    PictureCardTile(card, editActivation(vm) { if (state.selectionMode) vm.selectCard(id) }, 0, Modifier.height(190.dp),
-                        editActions = TileEditActions({ vm.editCards(listOf(id)) }, { vm.selectCard(id) }, id in state.selectedCards))
+                    var origin by remember { mutableStateOf(Offset.Zero) }
+                    Column {
+                        PictureCardTile(card, editActivation(vm) { if (state.selectionMode) vm.selectCard(id) },
+                            0, Modifier.height(190.dp).onGloballyPositioned { origin = it.positionInRoot() },
+                            editActions = TileEditActions({ vm.editCards(listOf(id)) }, { vm.selectCard(id) },
+                                id in state.selectedCards || dragged == (id to false),
+                                dragActions(id, false, origin)))
+                        if (state.arranging) OrderButtons(card.card.label, index, state.cards.size, !state.busy) {
+                            vm.moveContent(id, false, it)
+                        }
+                    }
                 }
             }
             if (state.loading || state.busy) CircularProgressIndicator(Modifier.align(Alignment.Center))
-            FloatingActionButton(
+            if (dragged == null) FloatingActionButton(
                 onClick = { if (!state.busy && !state.loading) add = true },
                 modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)
                     .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
@@ -114,8 +168,22 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
                         }
                     },
             ) { Icon(Icons.Default.Add, "Lisää sisältöä") }
-            if (state.canGoBack) FloatingActionButton(vm::goBack, Modifier.align(Alignment.BottomEnd).padding(12.dp)) {
+            if (dragged == null && state.canGoBack) FloatingActionButton(vm::goBack, Modifier.align(Alignment.BottomEnd).padding(12.dp)) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Takaisin edelliseen kansioon", Modifier.size(32.dp))
+            }
+            if (dragged != null) Surface(
+                color = if (overTrash) Color(0xFF8B0000) else Color(0xFFFFDAD6),
+                contentColor = if (overTrash) Color.White else Color(0xFF410002),
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(min = 88.dp)
+                    .onGloballyPositioned { trashBounds = it.boundsInRoot() }
+                    .semantics { liveRegion = LiveRegionMode.Polite; contentDescription = "Roskakori" },
+            ) {
+                Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center) {
+                    Icon(Icons.Default.Delete, null, Modifier.size(40.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text(if (overTrash) "Nosta sormi ja poista. Voit kumota poiston." else "Raahaa tähän ja poista.")
+                }
             }
             if (move) AlertDialog(onDismissRequest = { move = false }, title = { Text("Siirrä lisää-painiketta") },
                 text = {
@@ -128,7 +196,7 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
                     }
                 }, confirmButton = { TextButton({ move = false }, Modifier.heightIn(min = 48.dp)) { Text("OK") } })
         }
-        if (state.selectionMode) Surface(tonalElevation = 4.dp) {
+        if (state.selectionMode && dragged == null) Surface(tonalElevation = 4.dp) {
             FlowRow(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 EditButton("Poista valitut", Icons.Default.Delete,
@@ -143,7 +211,19 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
     if (add) AlertDialog(onDismissRequest = { add = false },
         title = { Text("Lisää kansioon: ${state.currentFolder?.folder?.title.orEmpty()}") },
         text = {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                EditButton("Kirjastosi", Icons.Default.Collections, modifier = Modifier.fillMaxWidth()) {
+                    add = false; library = true
+                }
+                EditButton("Symbolikirjasto", Icons.Default.Category, modifier = Modifier.fillMaxWidth()) {
+                    add = false; vm.newContentFrom(EditorImageSource.SYMBOLS)
+                }
+                EditButton("Galleria", Icons.Default.PhotoLibrary, modifier = Modifier.fillMaxWidth()) {
+                    add = false; vm.newContentFrom(EditorImageSource.GALLERY)
+                }
+                EditButton("Kamera", Icons.Default.CameraAlt, modifier = Modifier.fillMaxWidth()) {
+                    add = false; vm.newContentFrom(EditorImageSource.CAMERA)
+                }
                 EditButton("Uusi kuvakortti", Icons.Default.Image, modifier = Modifier.fillMaxWidth()) {
                     add = false; vm.newContent(false)
                 }
@@ -156,6 +236,37 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
             }
         },
         confirmButton = { TextButton({ add = false }, Modifier.heightIn(min = 48.dp)) { Text("Peruuta") } })
+    if (library) UserImageLibraryDialog(state, vm, { library = false }) { paths ->
+        library = false
+        if (paths.size == 1) libraryImage = paths.single()
+        else { vm.newContent(false); vm.offerImages(paths, newlyCreated = false) }
+    }
+    libraryImage?.let { path ->
+        AlertDialog(onDismissRequest = { libraryImage = null }, title = { Text("Luo valitulla kuvalla") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    listOf(false to "Uusi kuvakortti", true to "Uusi kansio").forEach { (folder, label) ->
+                        EditButton(label, if (folder) Icons.Default.Folder else Icons.Default.Image) {
+                            libraryImage = null
+                            vm.newContent(folder)
+                            vm.addImages(listOf(path), newlyCreated = false)
+                        }
+                    }
+                }
+            }, confirmButton = { TextButton({ libraryImage = null }, Modifier.heightIn(min = 48.dp)) { Text("Peruuta") } })
+    }
+}
+
+@Composable
+private fun OrderButtons(label: String, index: Int, count: Int, enabled: Boolean, move: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        FilledTonalIconButton({ move(-1) }, Modifier.size(52.dp), enabled = enabled && index > 0) {
+            Icon(Icons.Default.ChevronLeft, "Siirrä taaksepäin: $label")
+        }
+        FilledTonalIconButton({ move(1) }, Modifier.size(52.dp), enabled = enabled && index < count - 1) {
+            Icon(Icons.Default.ChevronRight, "Siirrä eteenpäin: $label")
+        }
+    }
 }
 
 private fun editActivation(vm: EditViewModel, action: () -> Unit) =
