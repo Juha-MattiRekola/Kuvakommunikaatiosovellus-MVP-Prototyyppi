@@ -76,7 +76,7 @@ class SpeechPlaybackTest {
         playback.join()
         assertEquals(listOf(
             0L to "normal", 1000L to "silence:400", 1400L to "o",
-            1500L to "silence:210", 1710L to "meh", 1810L to "silence:210", 2020L to "na",
+            1500L to "silence:210", 1710L to "meh", 1810L to "silence:210", 2020L to "nah",
         ), events)
     }
 
@@ -116,7 +116,9 @@ class SpeechPlaybackTest {
         mapOf(
             "Maito" to ("Mai-to" to listOf("mai", "toh")),
             "Ruoka ja juoma" to ("Ruo-ka ja juo-ma" to listOf("ruo", "kah", "ja", "juo", "mah")),
-            "Koti ja koulu" to ("Ko-ti ja kou-lu" to listOf("koh", "tih", "ja", "kou", "lu")),
+            "Koti ja koulu" to ("Ko-ti ja kou-lu" to listOf("koh", "tih", "ja", "kou", "luh")),
+            "hymynaama" to ("hy-my-naa-ma" to listOf("hyh", "myh", "naa", "mah")),
+            "aika auto euro" to ("ai-ka au-to eu-ro" to listOf("aih", "kah", "auh", "toh", "euh", "roh")),
         ).forEach { (text, expectation) ->
             val words = FinnishSyllabifier.syllabify(text)
             val originalDisplay = FinnishSyllabifier.display(words)

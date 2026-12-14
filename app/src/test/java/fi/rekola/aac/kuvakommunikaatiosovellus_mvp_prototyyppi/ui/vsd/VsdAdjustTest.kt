@@ -3,10 +3,27 @@ package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.vsd
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdHotspotCoords
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdImageRect
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdPoint
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdGeometry
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdZoomTransform
 import org.junit.Assert.*
 import org.junit.Test
 
 class VsdAdjustTest {
+    @Test fun zoomedHandlesKeep32PixelHitRadiusAndUseImageRelativeDragDistance() {
+        for (scale in listOf(1f, 2f, 3.5f)) {
+            val rect = VsdZoomTransform(scale, 17f, -9f).imageRect(image)
+            val handles = adjustHandles(rectangle, rect)
+            val corner = handles[4]
+            assertEquals(4, VsdGeometry.nearestHandle(handles.map { it.x to it.y }, corner.x + 32f, corner.y, 32f))
+            assertNull(VsdGeometry.nearestHandle(handles.map { it.x to it.y }, corner.x + 32.1f, corner.y, 32f))
+            val moved = adjustedCoords(rectangle, null, 20f / rect.width, 10f / rect.height, rect)!!
+            val before = VsdGeometry.bounds(rectangle, rect)
+            val after = VsdGeometry.bounds(moved, rect)
+            assertEquals(20f, after.x - before.x, .001f)
+            assertEquals(10f, after.y - before.y, .001f)
+        }
+    }
+
     private val image = VsdImageRect(0f, 0f, 200f, 100f)
     private val rectangle = VsdHotspotCoords.Rectangle(.2f, .2f, .4f, .4f)
 

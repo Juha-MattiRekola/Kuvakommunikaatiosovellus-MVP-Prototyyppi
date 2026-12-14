@@ -13,9 +13,53 @@ data class VsdPoint(val x: Float, val y: Float) {
 }
 
 data class VsdImageRect(val x: Float, val y: Float, val width: Float, val height: Float) {
+    fun screen(point: VsdPoint): Pair<Float, Float> = x + point.x * width to y + point.y * height
+
     fun relative(px: Float, py: Float): VsdPoint? =
         if (width > 0 && height > 0 && px in x..(x + width) && py in y..(y + height))
             VsdPoint(((px - x) / width).coerceIn(0f, 1f), ((py - y) / height).coerceIn(0f, 1f)) else null
+}
+
+/** Pan on näkymän pikseleitä. Fit-kuvan keskipiste on myös zoomauksen keskipiste. */
+data class VsdZoomTransform(val scale: Float = 1f, val panX: Float = 0f, val panY: Float = 0f) {
+    init {
+        require(scale.isFinite() && scale in 1f..4f && panX.isFinite() && panY.isFinite()) {
+            "Kuvan zoomaus tai siirto on virheellinen."
+        }
+    }
+
+    fun constrained(image: VsdImageRect, viewWidth: Float, viewHeight: Float): VsdZoomTransform {
+        require(image.width > 0 && image.height > 0 && viewWidth > 0 && viewHeight > 0)
+        val limitX = ((image.width * scale - viewWidth) / 2).coerceAtLeast(0f)
+        val limitY = ((image.height * scale - viewHeight) / 2).coerceAtLeast(0f)
+        return copy(panX = if (limitX == 0f) 0f else panX.coerceIn(-limitX, limitX),
+            panY = if (limitY == 0f) 0f else panY.coerceIn(-limitY, limitY))
+    }
+
+    fun imageRect(image: VsdImageRect): VsdImageRect = VsdImageRect(
+        image.x - image.width * (scale - 1f) / 2 + panX,
+        image.y - image.height * (scale - 1f) / 2 + panY,
+        image.width * scale, image.height * scale,
+    )
+
+    fun relative(image: VsdImageRect, screenX: Float, screenY: Float): VsdPoint? =
+        imageRect(image).relative(screenX, screenY)
+
+    fun screen(image: VsdImageRect, point: VsdPoint): Pair<Float, Float> = imageRect(image).screen(point)
+
+    /** Sama kuvan piste säilyy sormien alla, ellei näkymän reuna rajoita siirtoa. */
+    fun gesture(image: VsdImageRect, viewWidth: Float, viewHeight: Float, zoom: Float,
+        focusX: Float, focusY: Float, dx: Float = 0f, dy: Float = 0f): VsdZoomTransform {
+        require(zoom.isFinite() && zoom > 0 && listOf(focusX, focusY, dx, dy).all { it.isFinite() })
+        val nextScale = (scale * zoom).coerceIn(1f, 4f)
+        val ratio = nextScale / scale
+        val cx = image.x + image.width / 2
+        val cy = image.y + image.height / 2
+        return VsdZoomTransform(nextScale,
+            panX * ratio + (focusX - cx) * (1f - ratio) + dx,
+            panY * ratio + (focusY - cy) * (1f - ratio) + dy,
+        ).constrained(image, viewWidth, viewHeight)
+    }
 }
 
 sealed interface VsdHotspotCoords {

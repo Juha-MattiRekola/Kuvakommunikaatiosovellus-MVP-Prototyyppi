@@ -89,7 +89,7 @@ class UsageViewModel(
                         addAll(s.coreWords.take(6).map { "core:${it.card.id}" })
                         if (s.settings.showMessageBar) {
                             if (s.messageBarCards.isNotEmpty()) addAll(listOf("sentence", "removeLast", "clearMessage"))
-                            add("flipMessage")
+                            add(if (s.messagePresentation) "closeMessage" else "flipMessage")
                         }
                     }
                 }
@@ -118,6 +118,7 @@ class UsageViewModel(
             "removeLast" -> removeLastMessageCard()
             "clearMessage" -> clearMessageBar()
             "flipMessage" -> flipMessageBar()
+            "closeMessage" -> cancelMessagePlayback()
             "form" -> wordFormOptions().getOrNull(key.substringAfter(':').toInt())?.let(::accessibleWordForm)
             "closeForms" -> dismissWordForms()
         }
@@ -135,6 +136,8 @@ class UsageViewModel(
                 mutableState.update { it.copy(settings = initialSettings) }
                 observe(repository.settings) { settings ->
                     copy(settings = settings, enlargedCard = enlargedCard.takeUnless {
+                        settings.enlargeSpeed == EnlargeSpeed.OFF
+                    }, enlargedThumbnail = enlargedThumbnail.takeUnless {
                         settings.enlargeSpeed == EnlargeSpeed.OFF
                     }, pendingMessage = pendingMessage.takeIf {
                         settings.showMessageBar && settings.wordSupportMode == WordSupportMode.INFLECTIONS
@@ -206,7 +209,7 @@ class UsageViewModel(
                 val feedback = CardWithImages(KuvakorttiEntity(id = -folder.folder.id,
                     folderId = folder.folder.id, label = folder.folder.title,
                     bgColor = folder.folder.bgColor, borderColor = folder.folder.textColor,
-                    textColor = folder.folder.textColor), folder.images)
+                    textColor = folder.folder.textColor), folder.coverImages)
                 selectCard(feedback, addToMessage = false) {
                     audio.speakFolderWithSyllables(folder.folder)
                 }
@@ -321,13 +324,14 @@ class UsageViewModel(
         val duration = if (baseDuration > 0 && syllableSpeech)
             syllableEnlargeDurationMs(baseDuration, syllableCount).coerceAtMost(MAX_SYLLABLE_WAIT_MS)
             else baseDuration
-        mutableState.update { it.copy(enlargedCard = card.takeIf { duration > 0 }) }
+        mutableState.update { it.copy(enlargedCard = card.takeIf { duration > 0 },
+            enlargedThumbnail = thumbnail.takeIf { duration > 0 }) }
         if (duration > 0) enlargement = viewModelScope.launch {
             delay(duration)
             // Tavutettu puhe voi kestää laskettua pidempään; kortti pysyy näkyvissä puheen loppuun.
             if (syllableSpeech && duration < MAX_SYLLABLE_WAIT_MS)
                 withTimeoutOrNull(MAX_SYLLABLE_WAIT_MS - duration) { audio.state.first { !it.isSpeaking } }
-            mutableState.update { it.copy(enlargedCard = null) }
+            mutableState.update { it.copy(enlargedCard = null, enlargedThumbnail = null) }
         }
         haptic(settings)
         if (settings.speakOnCardTap) {
@@ -358,7 +362,8 @@ class UsageViewModel(
         mutableState.update {
             it.copy(currentFolderId = id, folderBackStack = history, isLoading = true,
                 currentFolder = null, folders = emptyList(), cards = emptyList(), hotspots = emptyList(),
-                supportedCard = null, wordForms = WordForms(), enlargedCard = null, pendingMessage = null)
+                supportedCard = null, wordForms = WordForms(), enlargedCard = null, enlargedThumbnail = null,
+                pendingMessage = null)
         }
         folderId.value = id
     }
@@ -377,7 +382,7 @@ class UsageViewModel(
         mutableState.update { it.copy(isMessageFlipped = !it.isMessageFlipped) }
     }
 
-    private fun cancelMessagePlayback() {
+    fun cancelMessagePlayback() {
         sentenceJob?.cancel()
         sentenceJob = null
         sequenceId++
@@ -390,13 +395,16 @@ class UsageViewModel(
         if (sentenceJob?.isActive == true) { cancelMessagePlayback(); return }
         val id = ++sequenceId
         val flipped = uiState.value.isMessageFlipped
+        enlargement?.cancel()
+        mutableState.update { it.copy(enlargedCard = null, enlargedThumbnail = null,
+            messagePresentation = !flipped) }
         sentenceJob = viewModelScope.launch {
             try {
                 audio.stop()
                 if (flipped) delay(550)
-                mutableState.update { it.copy(messagePresentation = flipped) }
+                mutableState.update { it.copy(messagePresentation = true) }
                 audio.speakMessageSequence(cards, id)
-                if (flipped && uiState.value.audioState.errorMessage == null) delay(500)
+                if (audio.state.value.errorMessage == null) delay(500)
             } catch (error: IOException) {
                 report("Lauseen toistaminen epäonnistui.", error)
             } catch (error: IllegalStateException) {
@@ -417,7 +425,7 @@ class UsageViewModel(
         enlargement?.cancel()
         mutableState.update {
             it.copy(messageItems = emptyList(), isMessageFlipped = false,
-                supportedCard = null, wordForms = WordForms(), enlargedCard = null, errorMessage = null,
+                supportedCard = null, wordForms = WordForms(), enlargedCard = null, enlargedThumbnail = null, errorMessage = null,
                 categoriesVisible = false, pendingMessage = null)
         }
         goHome()

@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
@@ -112,7 +113,7 @@ fun FolderTile(
 ) {
     val vsd = folder.folder.pageType == "VSD"
     AacTile(
-        label = folder.folder.title, description = if (vsd) "Tilannekuvasivu" else "Kansio", images = folder.images,
+        label = folder.folder.title, description = if (vsd) "Tilannekuvasivu" else "Kansio", images = folder.coverImages,
         background = Color(folder.folder.bgColor).copy(alpha = 1f),
         text = Color(folder.folder.textColor), border = Color(folder.folder.textColor),
         shape = if (vsd) RoundedCornerShape(10.dp) else FolderShape, activation = activation,
@@ -121,6 +122,7 @@ fun FolderTile(
         editActions = editActions,
         imageModifier = imageModifier,
         sceneFrame = vsd,
+        imageContentScale = if (folder.usesVsdCover) ContentScale.Crop else ContentScale.Fit,
     )
 }
 
@@ -165,6 +167,7 @@ private fun AacTile(
     imageModifier: Modifier,
     sceneFrame: Boolean = false,
     scanningSymbol: Boolean = false,
+    imageContentScale: ContentScale = ContentScale.Fit,
 ) {
     var pressed by remember { mutableStateOf(false) }
     val progress = remember { Animatable(0f) }
@@ -277,7 +280,8 @@ private fun AacTile(
                 AacImage(images, Modifier.requiredSize(36.dp), foreground)
                 Spacer(Modifier.height(4.dp))
             } else if (showImage) BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                AacImage(images, Modifier.size(minOf(maxWidth, maxHeight)).then(imageModifier), foreground)
+                AacImage(images, Modifier.size(minOf(maxWidth, maxHeight)).then(imageModifier), foreground,
+                    contentScale = imageContentScale)
             }
             Text(label, style = if (scanningSymbol) MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 14.sp)
                 else if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,

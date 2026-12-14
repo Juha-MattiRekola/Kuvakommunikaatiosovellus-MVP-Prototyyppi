@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -36,6 +38,7 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.audio.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.media.MediaStorageManager
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.AacActivation
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.FolderTile
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.edit.*
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -57,6 +60,8 @@ fun VsdEditorScreen(
     var cover by remember { mutableStateOf(false) }
     var tool by remember { mutableStateOf<String?>(null) }
     var points by remember { mutableStateOf(emptyList<VsdPoint>()) }
+    var zoom by remember(folder.id, folder.vsdBgPath) { mutableStateOf(VsdZoomTransform()) }
+    val panStep = with(LocalDensity.current) { 48.dp.toPx() }
     var selectedId by remember { mutableStateOf<Long?>(null) }
     var adjustingId by remember { mutableStateOf<Long?>(null) }
     var recordingId by remember { mutableStateOf<Long?>(null) }
@@ -175,6 +180,7 @@ fun VsdEditorScreen(
                 if (folder.vsdBgPath != null) {
                     VsdScene(folder.vsdBgPath, active, Modifier.fillMaxWidth().height(sceneHeight),
                         editing = true, highlightedId = selectedId, drawTool = tool.takeUnless { blocked },
+                        zoom = zoom, onZoom = { zoom = it }, editorEnabled = !blocked,
                         freePoints = points, onFreePoint = {
                             if (points.size < 4096) points = points + it else vm.showError("Alueessa on jo enimmäismäärä pisteitä.")
                         }, onDraw = { coords -> adjustingId = vm.addHotspot(coords); tool = null },
@@ -184,8 +190,52 @@ fun VsdEditorScreen(
                         activation = { row -> AacActivation({ !blocked }, {}, {
                             selectedId = row.id; input.dismiss()
                         }, { if (!blocked) { selectedId = row.id; input.dismiss() } }) })
+                    AnimatedVisibility(tool == "FREEFORM") {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton({ points = emptyList() }, Modifier.weight(1f).heightIn(min = 52.dp),
+                                enabled = !blocked) { Text("Aloita uudelleen") }
+                            Button({
+                                input.dismiss()
+                                vm.mediaAction("Vapaata aluetta ei voitu luoda.") {
+                                    adjustingId = vm.addHotspot(VsdHotspotCoords.Freeform(points))
+                                    points = emptyList(); tool = null
+                                }
+                            }, Modifier.weight(1f).heightIn(min = 52.dp), enabled = points.size >= 3 && !blocked) {
+                                Text("Valmis – sulje alue")
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton({ zoom = zoom.copy(scale = (zoom.scale - .25f).coerceAtLeast(1f)) },
+                            Modifier.weight(1f).heightIn(min = 52.dp).semantics { contentDescription = "Zoomaa ulos" },
+                            enabled = !blocked && zoom.scale > 1f) { Text("−") }
+                        OutlinedButton({ zoom = VsdZoomTransform() },
+                            Modifier.weight(1f).heightIn(min = 52.dp).semantics { contentDescription = "Nollaa zoomaus ja siirto" },
+                            enabled = !blocked) { Text("${(zoom.scale * 100).toInt()} %") }
+                        OutlinedButton({ zoom = zoom.copy(scale = (zoom.scale + .25f).coerceAtMost(4f)) },
+                            Modifier.weight(1f).heightIn(min = 52.dp).semantics { contentDescription = "Zoomaa sisään" },
+                            enabled = !blocked && zoom.scale < 4f) { Text("+") }
+                    }
+                    AnimatedVisibility(zoom.scale > 1f) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                Triple("Siirrä kuvaa vasemmalle", Icons.Default.ChevronLeft, -panStep to 0f),
+                                Triple("Siirrä kuvaa oikealle", Icons.Default.ChevronRight, panStep to 0f),
+                                Triple("Siirrä kuvaa ylös", Icons.Default.KeyboardArrowUp, 0f to -panStep),
+                                Triple("Siirrä kuvaa alas", Icons.Default.KeyboardArrowDown, 0f to panStep),
+                            ).forEach { (label, icon, delta) ->
+                                FilledTonalIconButton({
+                                    zoom = zoom.copy(panX = zoom.panX + delta.first, panY = zoom.panY + delta.second)
+                                }, Modifier.weight(1f).heightIn(min = 52.dp), enabled = !blocked) { Icon(icon, label) }
+                            }
+                        }
+                    }
+                    Text("Zoomaa ja siirrä kuvaa kahdella sormella tai painikkeilla. Piirrä ja säädä aluetta yhdellä sormella.")
                     val background = folder.vsdBgPath
-                    RotateImageButton(background, !blocked, vm, storage, vm::rotateVsdBackground)
+                    RotateImageButton(background, !blocked, vm, storage) {
+                        vm.rotateVsdBackground(it)
+                        points = points.map { point -> VsdPoint(1f - point.y, point.x) }
+                    }
                     if (adjusting != null) {
                         Text("Hienosäädä aluetta #${active.indexOfFirst { it.id == adjusting.id } + 1}: ${adjusting.label}. " +
                             "Raahaa kahvoista kokoa tai muotoa, tai raahaa aluetta sen sisältä. " +
@@ -207,13 +257,6 @@ fun VsdEditorScreen(
                     }
                     if (tool == "FREEFORM") {
                         Text("Napauta vähintään kolme kulmapistettä. Sulje alue Valmis-painikkeella.")
-                        EditButton("Valmis – sulje vapaa alue", Icons.Default.Check, points.size >= 3 && !blocked,
-                            Modifier.fillMaxWidth()) {
-                            vm.mediaAction("Vapaata aluetta ei voitu luoda.") {
-                                val coords = VsdHotspotCoords.Freeform(points)
-                                adjustingId = vm.addHotspot(coords); points = emptyList(); tool = null
-                            }
-                        }
                     } else if (tool != null) Text(if (tool == "CIRCLE") "Raahaa ympyrän keskeltä reunaan." else "Raahaa suorakulmion kulmasta vastakkaiseen kulmaan.")
                     if (tool != null) {
                         EditButton("Lisää valittu muoto kuvan keskelle", Icons.Default.Add, !blocked, Modifier.fillMaxWidth()) {
@@ -363,9 +406,11 @@ fun VsdEditorScreen(
                     }
                 }
                 items(state.allFolders, key = { it.folder.id }) { row ->
-                    EditButton(row.folder.title, Icons.Default.Folder, modifier = Modifier.fillMaxWidth()) {
+                    val choose = {
                         vm.updateHotspot(selected.id) { it.copy(targetId = row.folder.id) }; chooseTarget = false
                     }
+                    FolderTile(row, AacActivation({ true }, {}, { choose() }, choose), 0,
+                        Modifier.fillMaxWidth().height(180.dp))
                 }
             }
         }, confirmButton = { TextButton({ chooseTarget = false }, Modifier.heightIn(min = 48.dp)) { Text("Peruuta") } })

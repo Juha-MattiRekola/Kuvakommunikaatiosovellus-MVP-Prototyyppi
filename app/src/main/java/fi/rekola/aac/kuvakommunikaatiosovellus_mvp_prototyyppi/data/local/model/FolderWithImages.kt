@@ -12,4 +12,13 @@ data class FolderWithImages(
 ) {
     val sortedImages: List<KuvaresurssiEntity>
         get() = images.sortedWith(compareBy({ it.sortOrder }, { it.id }))
+
+    val usesVsdCover: Boolean
+        get() = images.isEmpty() && folder.pageType == "VSD" && !folder.vsdBgPath.isNullOrBlank()
+
+    // Vain esityskuva: images säilyttää todelliset Room-rivit myös editorin tallennusta varten.
+    val coverImages: List<KuvaresurssiEntity>
+        get() = if (usesVsdCover) listOf(KuvaresurssiEntity(
+            folderId = folder.id, imagePath = requireNotNull(folder.vsdBgPath),
+        )) else sortedImages
 }

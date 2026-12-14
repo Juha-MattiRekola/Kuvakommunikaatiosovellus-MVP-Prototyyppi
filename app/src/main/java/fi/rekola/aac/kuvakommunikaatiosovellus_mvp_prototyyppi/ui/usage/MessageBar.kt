@@ -67,7 +67,7 @@ internal fun MessageBar(state: UsageUiState, viewModel: UsageViewModel, onReques
     val scroll = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val presentation = state.messagePresentation && state.isMessageFlipped
+    val presentation = state.messagePresentation
     val itemWidth = if (presentation) 164.dp else 104.dp
     val scrollByCard: (Int) -> Unit = { direction ->
         scope.launch {
@@ -76,8 +76,9 @@ internal fun MessageBar(state: UsageUiState, viewModel: UsageViewModel, onReques
                 .coerceIn(0, state.messageBarCards.lastIndex.coerceAtLeast(0)))
         }
     }
-    LaunchedEffect(state.messageBarCards.size) {
-        if (state.messageBarCards.isNotEmpty() && state.messagePlaybackIndex == null && !presentation)
+    LaunchedEffect(state.messageBarCards.size, presentation) {
+        if (presentation && state.messageBarCards.isNotEmpty()) scroll.scrollToItem(0)
+        else if (state.messageBarCards.isNotEmpty() && state.messagePlaybackIndex == null)
             scroll.animateScrollToItem(state.messageBarCards.lastIndex)
     }
     LaunchedEffect(state.messagePlaybackIndex, presentation) {
@@ -158,7 +159,10 @@ internal fun MessageBar(state: UsageUiState, viewModel: UsageViewModel, onReques
                 }
             }
             val flip: @Composable () -> Unit = {
-                Box(Modifier.scanHighlight(state.scanKey == "flipMessage")) { AacIconButton(
+                if (presentation) Box(Modifier.scanHighlight(state.scanKey == "closeMessage")) {
+                    AacIconButton("Sulje viestin toisto", Icons.Default.Close,
+                        size = MessageButtonSize, onClick = viewModel::cancelMessagePlayback)
+                } else Box(Modifier.scanHighlight(state.scanKey == "flipMessage")) { AacIconButton(
                     if (state.isMessageFlipped) "Käännä viesti itseä kohti" else "Käännä viesti keskustelukumppanille",
                     Icons.Default.ScreenRotation, size = MessageButtonSize, iconSize = MessageIconSize,
                     onClick = viewModel::flipMessageBar,

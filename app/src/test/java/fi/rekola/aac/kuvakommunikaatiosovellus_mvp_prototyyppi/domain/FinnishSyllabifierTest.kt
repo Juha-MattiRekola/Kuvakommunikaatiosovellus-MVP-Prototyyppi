@@ -16,8 +16,20 @@ class FinnishSyllabifierTest {
             "antaa" to "an-taa", "pankki" to "pank-ki", "teatteri" to "te-at-te-ri",
             "paperien" to "pa-pe-ri-en", "saippuoita" to "saip-pu-oi-ta",
             "eriytyä" to "e-riy-ty-ä",
+            "hymynaama" to "hy-my-naa-ma", "jalkapallo" to "jal-ka-pal-lo",
+            "koululainen" to "kou-lu-lai-nen", "hammasharja" to "ham-mas-har-ja",
+            "leikkipuisto" to "leik-ki-puis-to", "sateenvarjo" to "sa-teen-var-jo",
+            "tietokone" to "tie-to-ko-ne",
         ).forEach { (text, expected) ->
             assertEquals(text, expected, FinnishSyllabifier.display(FinnishSyllabifier.syllabify(text)))
+        }
+    }
+
+    @Test fun `syllables never duplicate or discard letters in common compounds`() {
+        listOf("hymynaama", "jalkapallo", "hammasharja", "sateenvarjo", "tietokone", "leikkipuisto").forEach { word ->
+            val syllables = FinnishSyllabifier.syllabify(word).single()
+            assertTrue(syllables.all { it.isNotEmpty() })
+            assertEquals(word, syllables.joinToString(""))
         }
     }
 

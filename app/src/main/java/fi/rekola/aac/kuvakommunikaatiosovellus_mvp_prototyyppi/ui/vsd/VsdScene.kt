@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
@@ -13,8 +14,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.*
@@ -51,6 +54,9 @@ internal fun VsdScene(
     onDraw: (VsdHotspotCoords) -> Unit = {},
     adjustId: Long? = null,
     onAdjust: (Long, VsdHotspotCoords) -> Unit = { _, _ -> },
+    zoom: VsdZoomTransform = VsdZoomTransform(),
+    onZoom: (VsdZoomTransform) -> Unit = {},
+    editorEnabled: Boolean = true,
 ) {
     val context = LocalContext.current
     val storage = remember(context) { MediaStorageManager(context) }
@@ -65,9 +71,13 @@ internal fun VsdScene(
     val progress = remember { Animatable(0f) }
     var dragStart by remember { mutableStateOf<VsdPoint?>(null) }
     var dragEnd by remember { mutableStateOf<VsdPoint?>(null) }
-    val rect = imageSize?.takeIf { viewSize.width > 0 && viewSize.height > 0 }?.let {
+    var adjustPreview by remember { mutableStateOf<Pair<Long, VsdHotspotCoords>?>(null) }
+    val fitRect = imageSize?.takeIf { viewSize.width > 0 && viewSize.height > 0 }?.let {
         VsdGeometry.fit(it.width, it.height, viewSize.width.toFloat(), viewSize.height.toFloat())
     }
+    val viewport = if (editing && fitRect != null)
+        zoom.constrained(fitRect, viewSize.width.toFloat(), viewSize.height.toFloat()) else VsdZoomTransform()
+    val rect = fitRect?.let(viewport::imageRect)
     val parsed = remember(hotspots) {
         hotspots.filterNot { it.isDeleted }.map { row ->
             row to try { Result.success(VsdGeometry.decode(row.shapeType, row.coordsJson)) }
@@ -80,6 +90,11 @@ internal fun VsdScene(
     val currentPoint by rememberUpdatedState(onFreePoint)
     val currentValid by rememberUpdatedState(valid)
     val currentAdjust by rememberUpdatedState(onAdjust)
+    val currentZoom by rememberUpdatedState(viewport)
+    val currentOnZoom by rememberUpdatedState(onZoom)
+    LaunchedEffect(viewport, zoom) {
+        if (editing && fitRect != null && viewport != zoom) currentOnZoom(viewport)
+    }
     LaunchedEffect(pressing, minPressMs) {
         progress.snapTo(0f)
         if (pressing != null && minPressMs > 0) withContext(object : MotionDurationScale {
@@ -88,11 +103,15 @@ internal fun VsdScene(
             progress.animateTo(1f, tween(minPressMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), easing = LinearEasing))
         }
     }
-    Box(modifier.onSizeChanged { viewSize = it }) {
+    Box(modifier.onSizeChanged { viewSize = it }.clipToBounds()) {
+        val imageModifier = Modifier.fillMaxSize().graphicsLayer {
+            scaleX = viewport.scale; scaleY = viewport.scale
+            translationX = viewport.panX; translationY = viewport.panY
+        }
         if (path?.startsWith("icon:") == true) {
-            Icon(symbol(path.removePrefix("icon:")), null, Modifier.fillMaxSize(), tint = Color.Black)
+            Icon(symbol(path.removePrefix("icon:")), null, imageModifier, tint = Color.Black)
         } else if (file.isSuccess && file.getOrNull() != null && !failed) {
-            AsyncImage(file.getOrNull(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
+            AsyncImage(file.getOrNull(), null, imageModifier, contentScale = ContentScale.Fit,
                 onSuccess = {
                     val size = it.painter.intrinsicSize
                     if (size.width > 0 && size.height > 0) imageSize = size else failed = true
@@ -107,85 +126,123 @@ internal fun VsdScene(
             fun hit(position: Offset) = at(position)?.let { point ->
                 valid.lastOrNull { (_, coords) -> VsdGeometry.contains(coords, point, rect.width, rect.height) }?.first
             }
-            val drawing = Modifier.pointerInput(rect, drawTool, valid, minPressMs, editing) {
-                when (drawTool) {
-                    "FREEFORM" -> detectTapGestures { position -> at(position)?.let { currentPoint(it) } }
-                    "RECTANGLE", "CIRCLE" -> awaitEachGesture {
-                        val down = awaitFirstDown()
-                        val start = at(down.position) ?: return@awaitEachGesture
-                        dragStart = start; dragEnd = start
-                        down.consume()
-                        var cancelled = false
-                        try {
-                            while (true) {
-                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-                                if (change == null || change.isConsumed) { cancelled = true; break }
-                                at(change.position)?.let { dragEnd = it }
-                                change.consume()
-                                if (!change.pressed) break
+            val drawing = Modifier.pointerInput(rect, valid, minPressMs) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    val row = hit(down.position) ?: return@awaitEachGesture
+                    val callbacks = currentActivation(row)
+                    val accepted = callbacks.begin(down.id.value)
+                    pressing = row.id.takeIf { accepted }
+                    try {
+                        var activated = false
+                        val up = if (accepted && minPressMs > 0) {
+                            try {
+                                withTimeout(minPressMs) { waitForSceneRelease(down, holding = true) {
+                                    at(it)?.let { point ->
+                                        VsdGeometry.contains(valid.first { it.first.id == row.id }.second,
+                                            point, rect.width, rect.height)
+                                    } == true
+                                } }
+                            } catch (_: PointerEventTimeoutCancellationException) {
+                                callbacks.hold(down.id.value)
+                                activated = true
+                                var lifted: PointerInputChange?
+                                do { lifted = awaitPointerEvent().changes.firstOrNull { it.id == down.id } }
+                                while (lifted?.pressed == true)
+                                lifted
                             }
-                            if (!cancelled) dragCoords(drawTool, start, dragEnd ?: start, rect)?.let { currentDraw(it) }
-                        } finally { dragStart = null; dragEnd = null }
-                    }
-                    else -> awaitEachGesture {
-                        val down = awaitFirstDown()
-                        val row = hit(down.position) ?: return@awaitEachGesture
-                        val callbacks = currentActivation(row)
-                        val accepted = callbacks.begin(down.id.value)
-                        pressing = row.id.takeIf { accepted }
-                        try {
-                            var activated = false
-                            val up = if (accepted && minPressMs > 0 && !editing) {
-                                try {
-                                    withTimeout(minPressMs) { waitForSceneRelease(down, holding = true) {
-                                        at(it)?.let { point ->
-                                            VsdGeometry.contains(valid.first { it.first.id == row.id }.second,
-                                                point, rect.width, rect.height)
-                                        } == true
-                                    } }
-                                } catch (_: PointerEventTimeoutCancellationException) {
-                                    callbacks.hold(down.id.value)
-                                    activated = true
-                                    var lifted: PointerInputChange?
-                                    do { lifted = awaitPointerEvent().changes.firstOrNull { it.id == down.id } }
-                                    while (lifted?.pressed == true)
-                                    lifted
-                                }
-                            } else waitForSceneRelease(down) { hit(it)?.id == row.id }
-                            if (accepted && up != null) {
-                                up.consume()
-                                if (!activated) callbacks.release(down.id.value)
-                            }
-                        } finally {
-                            callbacks.cancel(down.id.value)
-                            pressing = null
+                        } else waitForSceneRelease(down) { hit(it)?.id == row.id }
+                        if (accepted && up != null) {
+                            up.consume()
+                            if (!activated) callbacks.release(down.id.value)
                         }
+                    } finally {
+                        callbacks.cancel(down.id.value)
+                        pressing = null
                     }
                 }
             }
-            val adjusting = if (adjustId != null && drawTool == null) Modifier.pointerInput(rect, adjustId) {
-                val grab = 32.dp.toPx()
-                // Avain ei sisällä alueita, jotta raahaus ei käynnisty uudelleen jokaisen päivityksen jälkeen.
+            val editor = Modifier.pointerInput(fitRect, drawTool, adjustId, editorEnabled) {
+                if (!editorEnabled || fitRect == null) return@pointerInput
+                // Zoom ja luonnoksen päivitykset eivät käynnistä meneillään olevaa elettä uudelleen.
                 awaitEachGesture {
-                    val down = awaitFirstDown()
-                    val start = currentValid.firstOrNull { it.first.id == adjustId }?.second ?: return@awaitEachGesture
-                    val handles = adjustHandles(start, rect)
-                    val handle = VsdGeometry.nearestHandle(handles.map { it.x to it.y },
-                        down.position.x, down.position.y, grab)
-                    val inside = at(down.position)?.let { VsdGeometry.contains(start, it, rect.width, rect.height) } == true
-                    if (handle == null && !inside) return@awaitEachGesture
-                    down.consume()
-                    while (true) {
-                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) { change.consume(); break }
-                        val delta = change.position - down.position
-                        adjustedCoords(start, handle, delta.x / rect.width, delta.y / rect.height, rect)
-                            ?.let { currentAdjust(adjustId, it) }
-                        change.consume()
+                    val down = awaitFirstDown(pass = PointerEventPass.Initial)
+                    var transform = currentZoom
+                    val startRect = transform.imageRect(fitRect)
+                    val startPoint = startRect.relative(down.position.x, down.position.y)
+                    val shape = currentValid.firstOrNull { it.first.id == adjustId }?.second
+                    val handle = shape?.let {
+                        VsdGeometry.nearestHandle(adjustHandles(it, startRect).map { p -> p.x to p.y },
+                            down.position.x, down.position.y, 32.dp.toPx())
+                    }
+                    val moving = shape != null && (handle != null || startPoint?.let {
+                        VsdGeometry.contains(shape, it, startRect.width, startRect.height)
+                    } == true)
+                    val drawingShape = startPoint != null && drawTool in listOf("RECTANGLE", "CIRCLE")
+                    var multiple = currentEvent.changes.count { it.pressed } >= 2
+                    var cancelled = false
+                    var lastPosition = down.position
+                    if (!multiple && drawingShape) { dragStart = startPoint; dragEnd = startPoint }
+                    if (drawTool != null || moving || multiple) down.consume()
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.changes.count { it.pressed } >= 2) {
+                                multiple = true
+                                dragStart = null; dragEnd = null; adjustPreview = null
+                                val focus = event.calculateCentroid(useCurrent = false)
+                                if (focus != Offset.Unspecified) {
+                                    val pan = event.calculatePan()
+                                    transform = transform.gesture(fitRect, size.width.toFloat(), size.height.toFloat(),
+                                        event.calculateZoom(), focus.x, focus.y, pan.x, pan.y)
+                                    currentOnZoom(transform)
+                                }
+                            }
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (multiple) {
+                                // Myös jäljelle jäänyt sormi kuuluu zoom-eleeseen, ei uuteen piirtoon.
+                                event.changes.forEach { it.consume() }
+                            } else if (change != null && !cancelled) {
+                                if (change.isConsumed) cancelled = true
+                                lastPosition = change.position
+                                if (drawingShape) {
+                                    startRect.relative(change.position.x, change.position.y)?.let { dragEnd = it }
+                                } else if (moving && shape != null && adjustId != null) {
+                                    val delta = change.position - down.position
+                                    adjustedCoords(shape, handle, delta.x / startRect.width, delta.y / startRect.height, startRect)
+                                        ?.let { adjustPreview = adjustId to it }
+                                }
+                                if (drawTool != null || moving) change.consume()
+                                else if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop)
+                                    cancelled = true
+                            }
+                            if (event.changes.none { it.pressed }) break
+                            if (!multiple && drawTool == null && !moving &&
+                                awaitPointerEvent(PointerEventPass.Final).changes.any { it.isConsumed }) cancelled = true
+                        }
+                        if (!multiple && !cancelled) {
+                            when {
+                                moving -> adjustPreview?.let { currentAdjust(it.first, it.second) }
+                                drawingShape -> dragCoords(drawTool, checkNotNull(startPoint), dragEnd ?: startPoint, startRect)
+                                    ?.let { currentDraw(it) }
+                                drawTool == "FREEFORM" && (lastPosition - down.position).getDistance() <= viewConfiguration.touchSlop ->
+                                    startRect.relative(lastPosition.x, lastPosition.y)?.let { currentPoint(it) }
+                                drawTool == null && adjustId == null -> startRect.relative(lastPosition.x, lastPosition.y)?.let { point ->
+                                    currentValid.lastOrNull { (_, coords) ->
+                                        VsdGeometry.contains(coords, point, startRect.width, startRect.height)
+                                    }?.first?.let { currentActivation(it).accessible() }
+                                }
+                            }
+                        }
+                    } finally {
+                        dragStart = null; dragEnd = null; adjustPreview = null
                     }
                 }
-            } else drawing
-            Canvas(Modifier.fillMaxSize().then(adjusting)) {
+            }
+            val displayed = valid.map { (row, coords) ->
+                row to (adjustPreview?.takeIf { it.first == row.id }?.second ?: coords)
+            }
+            Canvas(Modifier.fillMaxSize().then(if (editing) editor else drawing)) {
                 fun outline(coords: VsdHotspotCoords, selected: Boolean) {
                     val bounds = VsdGeometry.bounds(coords, rect)
                     val shape = Path().apply {
@@ -210,11 +267,11 @@ internal fun VsdScene(
                         if (selected) drawPath(shape, Color(0xFFFFD600), style = Stroke(3.dp.toPx()))
                     }
                 }
-                valid.forEach { (row, coords) ->
+                displayed.forEach { (row, coords) ->
                     if (editing || row.showOutline || row.id == highlightedId || row.id == pressing)
                         outline(coords, row.id == highlightedId || row.id == pressing || row.id == adjustId)
                 }
-                valid.firstOrNull { it.first.id == adjustId }?.let { (_, coords) ->
+                displayed.firstOrNull { it.first.id == adjustId }?.let { (_, coords) ->
                     adjustHandles(coords, rect).forEach {
                         drawCircle(Color.Black, 13.dp.toPx(), it)
                         drawCircle(Color.White, 10.dp.toPx(), it)
@@ -246,8 +303,9 @@ internal fun VsdScene(
                         currentActivation(row).accessible(); true
                     }
                 }.focusable()) {
-                    if (editing && row.id != adjustId) Surface(color = Color.Black, contentColor = Color.White) {
-                        Text("#${index + 1} ${row.label}", Modifier.padding(4.dp), maxLines = 2)
+                    // Surface pysäyttäisi kuvan eleet tekstilapun kohdalla.
+                    if (editing && row.id != adjustId) Box(Modifier.background(Color.Black)) {
+                        Text("#${index + 1} ${row.label}", Modifier.padding(4.dp), color = Color.White, maxLines = 2)
                     }
                     if (row.id == pressing && minPressMs > 0) LinearProgressIndicator(
                         progress = { progress.value }, modifier = Modifier.fillMaxWidth(),

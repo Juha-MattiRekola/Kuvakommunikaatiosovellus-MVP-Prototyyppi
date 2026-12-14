@@ -5,10 +5,12 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.StarterVocabulary
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KansioEntity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvakorttiEntity
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvaresurssiEntity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.VsdHotspotEntity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.CardWithImages
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.FolderWithImages
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.UsageRepository
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdGeometry
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.audio.AudioFeedback
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.audio.AudioFeedbackState
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.TouchInputGuard
@@ -76,15 +78,63 @@ class UsageViewModelTest {
         vm.openFolder(2); runCurrent()
         vm.accessibleHotspot(vm.uiState.value.hotspots.single()); runCurrent()
         assertEquals("icon:home", vm.uiState.value.messageItems.single().thumbnail?.imagePath)
+        assertEquals(vm.uiState.value.messageItems.single().thumbnail, vm.uiState.value.enlargedThumbnail)
         vm.accessibleCard(card); runCurrent()
         assertNull(vm.uiState.value.messageItems.last().thumbnail)
+        assertNull(vm.uiState.value.enlargedThumbnail)
         vm.removeLastMessageCard()
         assertNotNull(vm.uiState.value.messageItems.single().thumbnail)
         vm.clearMessageBar()
         repository.settings.value = AppSettings(showMessageBar = false, doubleTapBlockMs = 0); runCurrent()
         vm.accessibleHotspot(vm.uiState.value.hotspots.single()); runCurrent()
         assertTrue(vm.uiState.value.messageItems.isEmpty())
+        val thumbnail = requireNotNull(vm.uiState.value.enlargedThumbnail)
+        assertEquals("icon:home", thumbnail.imagePath)
+        assertEquals(VsdGeometry.decode("RECT", "[0.1,0.2,0.3,0.4]"), thumbnail.coords)
+        assertEquals("Maito", vm.uiState.value.enlargedCard?.card?.label)
         assertEquals(2, audio.spokenCards.count { it.label == "Maito" })
+        advanceTimeBy(850); runCurrent()
+        assertNull(vm.uiState.value.enlargedCard)
+        assertNull(vm.uiState.value.enlargedThumbnail)
+    }
+
+    @Test fun `VSD cover fallback is shared by grid category picker and current folder without creating image rows`() = runTest(dispatcher) {
+        repository.vsdFolderId = 2
+        runCurrent()
+        val grid = vm.uiState.value.folders.first { it.folder.id == 2L }
+        val category = vm.uiState.value.allFolders.first { it.folder.id == 2L }
+        vm.openFolder(2); runCurrent()
+        for (folder in listOf(grid, category, requireNotNull(vm.uiState.value.currentFolder))) {
+            assertTrue(folder.usesVsdCover)
+            assertEquals("icon:home", folder.coverImages.single().imagePath)
+            assertTrue(folder.images.isEmpty())
+            val explicit = KuvaresurssiEntity(id = 9, folderId = folder.folder.id, imagePath = "images/cover.jpg",
+                scale = 1.4f, offsetX = .2f)
+            val custom = folder.copy(images = listOf(explicit))
+            assertFalse(custom.usesVsdCover)
+            assertEquals(listOf(explicit), custom.coverImages)
+            assertTrue(folder.copy(folder = folder.folder.copy(pageType = "GRID")).coverImages.isEmpty())
+            assertTrue(folder.copy(folder = folder.folder.copy(vsdBgPath = null)).coverImages.isEmpty())
+            assertEquals("images/scene.jpg", folder.copy(folder = folder.folder.copy(vsdBgPath = "images/scene.jpg"))
+                .coverImages.single().imagePath)
+        }
+    }
+
+    @Test fun `target hotspot keeps source crop after navigating and clears it when enlargement is disabled`() = runTest(dispatcher) {
+        repository.vsdFolderId = 2
+        repository.settings.value = AppSettings(showMessageBar = false, doubleTapBlockMs = 0)
+        repository.hotspots.value = listOf(VsdHotspotEntity(id = 82, folderId = 2, targetId = 3,
+            label = "Seuraava", coordsJson = "[0.1,0.2,0.3,0.4]"))
+        runCurrent()
+        vm.openFolder(2); runCurrent()
+        vm.accessibleHotspot(vm.uiState.value.hotspots.single()); runCurrent()
+        assertEquals(3L, vm.uiState.value.currentFolderId)
+        assertEquals("icon:home", vm.uiState.value.enlargedThumbnail?.imagePath)
+        assertTrue(vm.uiState.value.messageItems.isEmpty())
+        repository.settings.value = repository.settings.value.copy(enlargeSpeed = EnlargeSpeed.OFF)
+        runCurrent()
+        assertNull(vm.uiState.value.enlargedThumbnail)
+        assertNull(vm.uiState.value.enlargedCard)
     }
 
     private val dispatcher = StandardTestDispatcher()
@@ -127,6 +177,7 @@ class UsageViewModelTest {
         val item = vm.uiState.value.messageItems.single()
         assertEquals("vettä", item.card.card.label)
         assertEquals(thumbnail, item.thumbnail)
+        assertEquals(thumbnail, vm.uiState.value.enlargedThumbnail)
         assertNull(item.card.card.audioPath)
         assertEquals("vettä", audio.spokenCards.last().speechText)
     }
@@ -222,16 +273,67 @@ class UsageViewModelTest {
         assertTrue(vm.uiState.value.messageItems.isEmpty())
     }
 
-    @Test fun `unflipped sequence starts immediately and exposes audio index without presentation`() = runTest(dispatcher) {
+    @Test fun `unflipped presentation starts immediately follows speech and keeps 500 ms reading delay`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(doubleTapBlockMs = 0)
+        runCurrent()
+        tap(); tap()
+        audio.sequenceDurations = listOf(300L, 700L)
+        audio.sequenceStartDelay = 100
+        vm.speakSentence()
+        assertTrue(vm.uiState.value.messagePresentation)
+        assertNull(vm.uiState.value.enlargedCard)
+        runCurrent()
+        assertEquals(1, audio.sequences.size)
+        assertNull(vm.uiState.value.messagePlaybackIndex)
+        advanceTimeBy(100); runCurrent()
+        assertEquals(0, vm.uiState.value.messagePlaybackIndex)
+        advanceTimeBy(300); runCurrent()
+        assertEquals(1, vm.uiState.value.messagePlaybackIndex)
+        advanceTimeBy(700); runCurrent()
+        assertTrue(vm.uiState.value.messagePresentation)
+        assertEquals(1, vm.uiState.value.messagePlaybackIndex)
+        advanceTimeBy(499); runCurrent()
+        assertTrue(vm.uiState.value.messagePresentation)
+        advanceTimeBy(1); runCurrent()
+        assertFalse(vm.uiState.value.messagePresentation)
+        assertFalse(vm.uiState.value.isMessageFlipped)
+        assertNull(vm.uiState.value.messagePlaybackIndex)
+    }
+
+    @Test fun `upright sequence cancels on close new card clear navigation and leaving usage`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(doubleTapBlockMs = 0, speakOnCardTap = false)
+        runCurrent()
+        val actions: List<() -> Unit> = listOf(
+            { vm.cancelMessagePlayback() }, { vm.accessibleCard(card) }, { vm.clearMessageBar() },
+            { vm.removeLastMessageCard() }, { vm.openFolder(2) }, { vm.setUsageVisible(false) },
+            { vm.setScanBlocked(true) }, { vm.speakSentence() },
+        )
+        for (action in actions) {
+            vm.goHome(); vm.setUsageVisible(true); vm.setScanBlocked(false); runCurrent()
+            vm.clearMessageBar(); tap()
+            audio.sequenceDurations = listOf(2000L)
+            vm.speakSentence(); runCurrent()
+            assertTrue(audio.state.value.isSpeaking)
+            action(); runCurrent()
+            assertFalse(vm.uiState.value.messagePresentation)
+            assertNull(vm.uiState.value.messagePlaybackIndex)
+            assertFalse(audio.state.value.isSpeaking)
+            advanceTimeBy(2500); runCurrent()
+            assertFalse(vm.uiState.value.messagePresentation)
+            assertNull(vm.uiState.value.messagePlaybackIndex)
+        }
+    }
+
+    @Test fun `sequence errors close presentation without reading delay`() = runTest(dispatcher) {
         runCurrent()
         tap()
         audio.sequenceDurations = listOf(1000L)
+        audio.sequenceError = "Puhe keskeytyi."
         vm.speakSentence(); runCurrent()
-        assertEquals(1, audio.sequences.size)
-        assertEquals(0, vm.uiState.value.messagePlaybackIndex)
-        assertFalse(vm.uiState.value.messagePresentation)
         advanceTimeBy(1000); runCurrent()
+        assertFalse(vm.uiState.value.messagePresentation)
         assertNull(vm.uiState.value.messagePlaybackIndex)
+        assertEquals("Puhe keskeytyi.", vm.uiState.value.audioState.errorMessage)
     }
 
     @Test fun `VSD scan order starts with hotspots then hybrid cards and navigation`() = runTest(dispatcher) {
@@ -616,7 +718,10 @@ class UsageViewModelTest {
 
     private class FakeRepository : UsageRepository {
         val extraCore = MutableStateFlow<CardWithImages?>(null)
-        var vsdFolderId: Long? = null
+        private val vsdFolder = MutableStateFlow<Long?>(null)
+        var vsdFolderId: Long?
+            get() = vsdFolder.value
+            set(value) { vsdFolder.value = value }
         val hotspots = MutableStateFlow(emptyList<VsdHotspotEntity>())
         override fun observeHotspots(folderId: Long) = hotspots.map { rows ->
             rows.filter { it.folderId == folderId && !it.isDeleted }.sortedWith(compareBy({ it.scanIndex }, { it.id }))
@@ -626,11 +731,11 @@ class UsageViewModelTest {
         val cards = StarterVocabulary.cards.map { CardWithImages(it, emptyList()) }
         var initializations = 0
         override suspend fun initialize() { initializations++ }
-        override fun observeChildren(parentId: Long?) = flowOf(folders.filter { it.folder.parentId == parentId })
-        override fun observeActiveFolders() = flowOf(folders)
-        override fun observeFolder(id: Long) = flowOf(folders.firstOrNull { it.folder.id == id }?.let {
-            if (id == vsdFolderId) it.copy(folder = it.folder.copy(pageType = "VSD", vsdBgPath = "icon:home")) else it
-        })
+        private fun scene(folder: FolderWithImages) = if (folder.folder.id == vsdFolderId)
+            folder.copy(folder = folder.folder.copy(pageType = "VSD", vsdBgPath = "icon:home")) else folder
+        override fun observeChildren(parentId: Long?) = vsdFolder.map { folders.filter { it.folder.parentId == parentId }.map(::scene) }
+        override fun observeActiveFolders() = vsdFolder.map { folders.map(::scene) }
+        override fun observeFolder(id: Long) = vsdFolder.map { folders.firstOrNull { it.folder.id == id }?.let(::scene) }
         override fun observeFolderCards(folderId: Long) =
             flowOf(cards.filter { it.card.folderId == folderId && !it.card.isCoreWord })
         override fun observeCoreWords() = extraCore.map { cards.filter { it.card.isCoreWord } + listOfNotNull(it) }
@@ -644,6 +749,8 @@ class UsageViewModelTest {
         val syllableFolders = mutableListOf<KansioEntity>()
         val sequences = mutableListOf<List<KuvakorttiEntity>>()
         var sequenceDurations = emptyList<Long>()
+        var sequenceStartDelay = 0L
+        var sequenceError: String? = null
         var gate: CompletableDeferred<Unit>? = null
         var failure: IOException? = null
         override suspend fun speakCard(card: KuvakorttiEntity) {
@@ -658,10 +765,12 @@ class UsageViewModelTest {
         override suspend fun speakMessageSequence(cards: List<KuvakorttiEntity>, sequenceId: Long) {
             sequences += cards
             try {
+                kotlinx.coroutines.delay(sequenceStartDelay)
                 sequenceDurations.forEachIndexed { index, duration ->
                     state.value = state.value.copy(isSpeaking = true, sequenceId = sequenceId, playbackIndex = index)
                     kotlinx.coroutines.delay(duration)
                 }
+                state.value = state.value.copy(errorMessage = sequenceError)
             } finally {
                 state.value = state.value.copy(isSpeaking = false, sequenceId = null, playbackIndex = null)
             }

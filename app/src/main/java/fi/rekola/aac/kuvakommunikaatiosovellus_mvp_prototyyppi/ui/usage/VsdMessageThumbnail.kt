@@ -9,6 +9,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalContext
@@ -18,25 +20,29 @@ import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdGeometry
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.media.MediaStorageManager
-import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.AacImage
-import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvaresurssiEntity
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.symbol
 
 @Composable
 internal fun VsdMessageThumbnail(thumbnail: VsdThumbnail, modifier: Modifier) {
-    if (thumbnail.imagePath.startsWith("icon:")) {
-        AacImage(listOf(KuvaresurssiEntity(cardId = 0, imagePath = thumbnail.imagePath)), modifier)
-        return
-    }
     val context = LocalContext.current
-    val file = remember(thumbnail.imagePath, context) {
-        try { Result.success(MediaStorageManager(context).resolve(thumbnail.imagePath)) }
-        catch (error: IllegalArgumentException) { Result.failure(error) }
+    val painter: Painter
+    val failed: Boolean
+    if (thumbnail.imagePath.startsWith("icon:")) {
+        painter = rememberVectorPainter(symbol(thumbnail.imagePath.removePrefix("icon:")))
+        failed = false
+    } else {
+        val file = remember(thumbnail.imagePath, context) {
+            try { Result.success(MediaStorageManager(context).resolve(thumbnail.imagePath)) }
+            catch (error: IllegalArgumentException) { Result.failure(error) }
+        }
+        val asyncPainter = rememberAsyncImagePainter(
+            ImageRequest.Builder(context).data(file.getOrNull()).size(1024).build())
+        val state by asyncPainter.state.collectAsState()
+        painter = asyncPainter
+        failed = file.isFailure || state is AsyncImagePainter.State.Error
     }
-    val painter = rememberAsyncImagePainter(
-        ImageRequest.Builder(context).data(file.getOrNull()).size(1024).build())
-    val state by painter.state.collectAsState()
     Box(modifier.clip(RoundedCornerShape(8.dp))) {
-        if (file.isFailure || state is AsyncImagePainter.State.Error) {
+        if (failed) {
             Text("Kuvaa ei voi näyttää")
         } else Canvas(Modifier.fillMaxSize()) {
             val intrinsic = painter.intrinsicSize

@@ -67,7 +67,9 @@ fun UsageScreen(
     LaunchedEffect(state.currentFolderId, categories) { lastExitPress = null }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     BackHandler(!categories) {
-        if (state.pendingMessage != null) {
+        if (state.messagePresentation) {
+            viewModel.cancelMessagePlayback()
+        } else if (state.pendingMessage != null) {
             viewModel.dismissWordForms()
         } else if (state.canGoBack) {
             lastExitPress = null
@@ -149,7 +151,9 @@ fun UsageScreen(
                                 .clearAndSetSemantics { },
                         ) {
                             Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                AacImage(card.images, Modifier.heightIn(max = 160.dp))
+                                if (state.enlargedThumbnail != null) VsdMessageThumbnail(
+                                    state.enlargedThumbnail, Modifier.fillMaxWidth().height(160.dp))
+                                else AacImage(card.images, Modifier.heightIn(max = 160.dp))
                                 Text(
                                     if (state.settings.wordSupportMode == WordSupportMode.SYLLABLES)
                                         state.wordForms.syllables.ifBlank { card.card.label } else card.card.label,

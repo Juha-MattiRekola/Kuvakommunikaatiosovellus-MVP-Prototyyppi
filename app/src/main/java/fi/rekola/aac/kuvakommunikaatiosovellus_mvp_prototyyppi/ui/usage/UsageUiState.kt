@@ -32,6 +32,7 @@ data class UsageUiState(
     val messagePlaybackIndex: Int? = null,
     val pendingMessage: MessageItem? = null,
     val enlargedCard: CardWithImages? = null,
+    val enlargedThumbnail: VsdThumbnail? = null,
     val supportedCard: CardWithImages? = null,
     val wordForms: WordForms = WordForms(),
     val errorMessage: String? = null,

@@ -32,6 +32,7 @@ fun AacImage(
     images: List<KuvaresurssiEntity>,
     modifier: Modifier = Modifier,
     tint: Color = MaterialTheme.colorScheme.onSurface,
+    contentScale: ContentScale = ContentScale.Fit,
 ) {
     val context = LocalContext.current
     val storage = remember(context) { MediaStorageManager(context) }
@@ -65,7 +66,7 @@ fun AacImage(
                 } else {
                     AsyncImage(
                         model = file.getOrNull(), contentDescription = null,
-                        modifier = transformed, contentScale = ContentScale.Fit,
+                        modifier = transformed, contentScale = contentScale,
                         onError = { failed = true },
                     )
                 }
