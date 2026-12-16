@@ -4,6 +4,7 @@ import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -24,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -40,12 +42,19 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.NavBarPosition
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
+/**
+ * Aikuisen muokkausruudukko. Käyttötilan motoriset viiveet eivät koske
+ * muokkausta, mutta pitkä painallus erotetaan tuplapainalluksesta. Eleen
+ * pikselikoordinaatit kuuluvat tähän näkymään, vain valmis siirto mallille.
+ * Kytkimellä saman siirron voi tehdä valitsemalla kohteen ja käyttämällä nuolia.
+ */
 @Composable
 fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSettings: () -> Unit) {
     var add by remember { mutableStateOf(false) }
@@ -81,30 +90,7 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
     }
     CompositionLocalProvider(LocalViewConfiguration provides editConfiguration) {
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
-        Text("Muokkaustila", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleMedium)
-        FlowRow(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            EditButton("Poistu muokkaustilasta", Icons.Default.Lock, !state.busy) { vm.exit(onExit) }
-            EditButton("Kumoa (${state.undoCount})", Icons.AutoMirrored.Filled.Undo,
-                state.undoCount > 0 && !state.busy, onClick = vm::undoLastChange)
-            EditButton("Asetukset", Icons.Default.Settings, !state.busy, onClick = onSettings)
-            EditButton(if (state.arranging) "Valmis järjestely" else "Järjestä", Icons.Default.SwapVert,
-                !state.busy, onClick = vm::toggleArranging)
-            EditButton(if (state.deleting) "Lopeta poistotila" else "Poista", Icons.Default.Delete,
-                !state.busy, onClick = vm::toggleDeleting)
-            if (state.coreWords.isNotEmpty() && !state.deleting && !state.arranging) FilledTonalIconButton({ corePicker = true },
-                Modifier.size(56.dp), enabled = !state.busy) { Icon(Icons.Default.Star, "Muokkaa ydinsanoja") }
-        }
-        Text(state.currentFolder?.folder?.title ?: "Ladataan kansiota", Modifier.padding(12.dp),
-            style = MaterialTheme.typography.titleLarge)
-        if (!state.deleting && !state.arranging && state.currentFolder?.folder?.pageType == "VSD") EditButton(
-            "Muokkaa tilannekuvaa ja alueita", Icons.Default.Edit, !state.busy,
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-        ) { vm.editFolder(state.currentFolderId) }
-        Text(if (state.arranging) "Raahaa kahvasta tai pidä kohdetta hetki paikallaan. Voit myös valita kohteen ja käyttää alareunan nuolia. Kansiot ja kortit pysyvät omissa ryhmissään."
-            else if (state.deleting) "Valitse poistettavat kohteet napauttamalla."
-            else "Avaa kansio painamalla. Muokkaa tuplapainalluksella. Valitse muokattavat kortit pitkällä painalluksella.",
-            Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
+        EditToolbar(state, vm, landscape, onExit, onSettings) { corePicker = true }
         state.errorMessage?.takeIf { state.moveDestinationId == null }?.let { message ->
             Text(message, Modifier.padding(12.dp).semantics { liveRegion = LiveRegionMode.Polite },
                 color = MaterialTheme.colorScheme.error)
@@ -127,21 +113,26 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
             val cards = state.cards.filterNot { it.card.isCoreWord }
             var gridOrigin by remember { mutableStateOf(Offset.Zero) }
             val gridSize = remember { mutableStateOf(IntSize.Zero) }
-            fun hitAt(position: Offset): ReorderHit? = scroll.layoutInfo.visibleItemsInfo.firstOrNull { item ->
-                Rect(item.offset.x.toFloat(), item.offset.y.toFloat(),
-                    (item.offset.x + item.size.width).toFloat(), (item.offset.y + item.size.height).toFloat()).contains(position)
-            }?.let { item ->
-                val key = item.key as? String ?: return@let null
-                val bounds = Rect(item.offset.x.toFloat(), item.offset.y.toFloat(),
-                    (item.offset.x + item.size.width).toFloat(), (item.offset.y + item.size.height).toFloat())
-                ReorderHit(key.substringAfter(':').toLong(), key.startsWith("folder:"), bounds,
-                    position.x >= bounds.right - with(density) { 48.dp.toPx() } &&
-                        position.y < bounds.top + with(density) { 48.dp.toPx() })
+            fun hitAt(position: Offset): ReorderHit? {
+                val info = scroll.layoutInfo
+                if (position.x !in 0f..info.viewportSize.width.toFloat() ||
+                    position.y !in 0f..info.viewportSize.height.toFloat()) return null
+                // Ruudukko ilmoittaa sijainnit sisällön alusta, kosketus näkyvän alueen reunasta.
+                for (item in info.visibleItemsInfo) {
+                    val left = item.offset.x.toFloat()
+                    val top = (item.offset.y - info.viewportStartOffset).toFloat()
+                    val bounds = Rect(left, top, left + item.size.width, top + item.size.height)
+                    if (!bounds.contains(position)) continue
+                    val key = item.key as? String ?: continue
+                    return ReorderHit(key.substringAfter(':').toLong(), key.startsWith("folder:"), bounds,
+                        position.x >= bounds.right - step && position.y < bounds.top + step)
+                }
+                return null
             }
             fun updateReorderTarget() {
                 reorderTarget = hitAt(reorderPosition)?.takeIf { it.folder == reorder?.folder }
             }
-            LaunchedEffect(reorder, landscape) {
+            LaunchedEffect(reorder) {
                 if (reorder == null) return@LaunchedEffect
                 val edge = with(density) { 56.dp.toPx() }
                 var previous = withFrameNanos { it }
@@ -149,8 +140,8 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
                     val now = withFrameNanos { it }
                     val elapsed = ((now - previous) / 1_000_000_000f).coerceAtMost(.05f)
                     previous = now
-                    val position = if (landscape) reorderPosition.x else reorderPosition.y
-                    val extent = if (landscape) gridSize.value.width else gridSize.value.height
+                    val position = reorderPosition.y
+                    val extent = gridSize.value.height
                     val speed = when {
                         position < edge -> -((edge - position) / edge).coerceIn(0f, 1f)
                         position > extent - edge -> ((position - extent + edge) / edge).coerceIn(0f, 1f)
@@ -196,9 +187,9 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
                     }
                 }
             }
-            val gridModifier = Modifier.testTag("edit-grid").onGloballyPositioned {
+            val gridModifier = Modifier.padding(horizontal = 8.dp).testTag("edit-grid").onGloballyPositioned {
                 gridOrigin = it.positionInRoot(); gridSize.value = it.size
-            }.pointerInput(state.arranging, state.currentFolderId, landscape, state.busy) {
+            }.pointerInput(state.arranging, state.currentFolderId, layout.columns, state.busy) {
                 if (!state.arranging || state.busy) return@pointerInput
                 detectReordering(::hitAt, { hit, position ->
                     reorder = hit; reorderPosition = position; reorderOffset = position - hit.bounds.topLeft
@@ -216,23 +207,21 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
                 IconButton({ scope.launch { scroll.animateScrollToItem(
                     (scroll.firstVisibleItemIndex - layout.columns).coerceAtLeast(0)) } },
                     Modifier.size(52.dp), enabled = scroll.canScrollBackward) {
-                    Icon(if (landscape) Icons.Default.ChevronLeft else Icons.Default.KeyboardArrowUp, "Selaa taaksepäin")
+                    Icon(Icons.Default.KeyboardArrowUp, "Selaa taaksepäin")
                 }
                 IconButton({ scope.launch { scroll.animateScrollToItem(
                     (scroll.firstVisibleItemIndex + layout.columns).coerceAtMost((state.folders.size + cards.size - 1).coerceAtLeast(0))) } },
                     Modifier.size(52.dp), enabled = scroll.canScrollForward) {
-                    Icon(if (landscape) Icons.Default.ChevronRight else Icons.Default.KeyboardArrowDown, "Selaa eteenpäin")
+                    Icon(Icons.Default.KeyboardArrowDown, "Selaa eteenpäin")
                 }
             }
             Column(Modifier.fillMaxSize()) {
-                if (landscape) Row(Modifier.weight(1f).fillMaxWidth()) {
-                    LazyHorizontalGrid(GridCells.Fixed(1), gridModifier.weight(1f).fillMaxHeight(), state = scroll,
-                        contentPadding = PaddingValues(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        content = content)
-                    if (state.settings.showGridScrollArrows) Column { arrows() }
-                } else LazyVerticalGrid(GridCells.Fixed(layout.columns), gridModifier.weight(1f).fillMaxWidth(), state = scroll,
-                    contentPadding = PaddingValues(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    LazyVerticalGrid(GridCells.Fixed(layout.columns), gridModifier.weight(1f).fillMaxHeight(), state = scroll,
+                        contentPadding = PaddingValues(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+                    if (landscape && state.settings.showGridScrollArrows) Column { arrows() }
+                }
                 if (!landscape && state.settings.showGridScrollArrows) Row { arrows() }
             }
             reorder?.let { item ->
@@ -303,37 +292,43 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
             val ids = if (selected?.second == true) state.folders.map { it.folder.id }
                 else state.cards.filterNot { it.card.isCoreWord }.map { it.card.id }
             val index = ids.indexOf(selected?.first)
-            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (index < 0) "Valitse siirrettävä kohde" else "Valittu kohde: ${index + 1} / ${ids.size}",
-                    Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                 OrderButtons(index, ids.size, !state.busy && selected != null) { delta ->
                     if (selected != null && index >= 0) vm.reorderContent(selected.first, ids[index + delta], selected.second)
                 }
+                ToolIcon("Valmis järjestely", Icons.Default.Check, !state.busy, onClick = vm::toggleArranging)
             }
         }
         if (state.deleting) Surface(tonalElevation = 4.dp) {
             val count = state.selectedCards.size + state.selectedFolders.size
-            FlowRow(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = vm::deleteSelected, enabled = !state.busy && count > 0,
-                    modifier = Modifier.heightIn(min = 56.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8B0000), contentColor = Color.White)) {
                     Icon(Icons.Default.Delete, null)
                     Spacer(Modifier.width(6.dp))
-                    Text("Poista valitut ($count)", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    Text("Poista valitut ($count)", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, maxLines = 1)
                 }
-                EditButton("Peruuta", Icons.Default.Close, !state.busy, onClick = vm::clearSelection)
+                ToolIcon("Peruuta", Icons.Default.Close, !state.busy, onClick = vm::clearSelection)
             }
         }
         if (state.selectionMode) Surface(tonalElevation = 4.dp) {
-            FlowRow(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (state.selectedCards.size >= 2) EditButton("Muokkaa valittuja", Icons.Default.Edit, !state.busy) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (state.selectedCards.size >= 2) FilledTonalButton({
                     vm.editCards(state.cards.filter { it.card.id in state.selectedCards }.map { it.card.id })
+                }, Modifier.weight(1.6f).heightIn(min = 48.dp), enabled = !state.busy,
+                    contentPadding = PaddingValues(4.dp)) { Text("Muokkaa valittuja", maxLines = 2, textAlign = TextAlign.Center) }
+                FilledTonalButton(vm::beginMoveSelection, Modifier.weight(1f).heightIn(min = 48.dp),
+                    enabled = state.canChooseMoveDestination, contentPadding = PaddingValues(4.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.DriveFileMove, null)
+                    Text("Siirrä...", maxLines = 1)
                 }
-                EditButton("Siirrä...", Icons.AutoMirrored.Filled.DriveFileMove, state.canChooseMoveDestination,
-                    onClick = vm::beginMoveSelection)
-                EditButton("Lopeta valinta", Icons.Default.Close, !state.busy, onClick = vm::clearSelection)
+                ToolIcon("Lopeta valinta", Icons.Default.Close, !state.busy, onClick = vm::clearSelection)
             }
         }
     }
@@ -407,6 +402,56 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
 
 private val EditCornerIconSize = 32.dp
 
+/** Otsikko väistää painikkeita, jotta suurikaan teksti ei pienennä kosketusalueita. */
+@Composable
+private fun EditToolbar(state: EditUiState, vm: EditViewModel, landscape: Boolean, onExit: () -> Unit,
+    onSettings: () -> Unit, onCore: () -> Unit) {
+    val enabled = !state.busy
+    val title: @Composable RowScope.() -> Unit = {
+        Text("Muokkaustila", Modifier.padding(horizontal = 8.dp).semantics { heading() },
+            style = MaterialTheme.typography.titleSmall, maxLines = 1)
+        Text(state.currentFolder?.folder?.title ?: "Ladataan kansiota", Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (!state.arranging && !state.deleting && state.currentFolder?.folder?.pageType == "VSD") {
+            ToolIcon("Muokkaa tilannekuvaa ja alueita", Icons.Default.Edit, enabled) { vm.editFolder(state.currentFolderId) }
+        }
+    }
+    Surface(tonalElevation = 2.dp) {
+        Column {
+            if (!landscape) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = title)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (landscape) Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, content = title)
+                Row(Modifier.then(if (landscape) Modifier else Modifier.fillMaxWidth()).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.SpaceEvenly) {
+                    ToolIcon("Poistu muokkaustilasta", Icons.Default.Lock, enabled) { vm.exit(onExit) }
+                    ToolIcon("Muokkaa ydinsanoja", Icons.Default.Star,
+                        enabled && state.coreWords.isNotEmpty() && !state.arranging && !state.deleting, onClick = onCore)
+                    ToolIcon("Järjestä", Icons.Default.SwapVert, enabled, state.arranging, onClick = vm::toggleArranging)
+                    ToolIcon("Poista", Icons.Default.Delete, enabled, state.deleting, Color(0xFFB00020), vm::toggleDeleting)
+                    ToolIcon("Kumoa (${state.undoCount})", Icons.AutoMirrored.Filled.Undo,
+                        enabled && state.undoCount > 0, onClick = vm::undoLastChange)
+                    ToolIcon("Asetukset", Icons.Default.Settings, enabled, onClick = onSettings)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ToolIcon(label: String, icon: ImageVector, enabled: Boolean, active: Boolean? = null,
+    highlight: Color = Color(0xFF0D2B52), onClick: () -> Unit) {
+    TooltipBox(positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(label) } }, state = rememberTooltipState()) {
+        FilledTonalIconButton(onClick, Modifier.size(48.dp).semantics { if (active != null) selected = active },
+            enabled = enabled, colors = if (active == true) IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = highlight, contentColor = Color.White
+            ) else IconButtonDefaults.filledTonalIconButtonColors()) {
+            Icon(icon, label, Modifier.size(28.dp))
+        }
+    }
+}
+
 @Composable
 private fun OrderButtons(index: Int, count: Int, enabled: Boolean, move: (Int) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -445,12 +490,14 @@ private fun ReorderTile(arranging: Boolean, selected: Boolean, dragging: Boolean
         .then(if (target || arranging && selected) Modifier.border(
             if (target) 4.dp else 2.dp, Color(0xFF0D2B52), MaterialTheme.shapes.medium) else Modifier)) {
         Box(Modifier.fillMaxSize()) { content() }
-        // Compact visual handle; the grid's 48 dp top-end hit zone starts the drag immediately.
-        if (arranging) Surface(color = Color(0xFF0D2B52), contentColor = Color.White,
+        // Kahva on kuvaketta suurempi myös kytkinohjauksen kohdistuksessa.
+        if (arranging) Box(Modifier.align(Alignment.TopEnd).size(48.dp)
+            .semantics { contentDescription = "Raahauskahva: $label"; onClick("Valitse siirrettäväksi") { select(); true } }) {
+            Surface(color = Color(0xFF0D2B52), contentColor = Color.White,
             shape = MaterialTheme.shapes.small, border = BorderStroke(1.dp, Color(0xFFFF9500)),
-            modifier = Modifier.align(Alignment.TopEnd).padding(2.dp).size(28.dp)
-                .semantics { contentDescription = "Raahauskahva: $label"; onClick("Valitse siirrettäväksi") { select(); true } }) {
-            Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.DragIndicator, null, Modifier.size(22.dp)) }
+            modifier = Modifier.align(Alignment.TopEnd).padding(2.dp).size(28.dp)) {
+                Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.DragIndicator, null, Modifier.size(22.dp)) }
+            }
         }
     }
 }

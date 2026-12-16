@@ -16,7 +16,10 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.Tou
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.media.MediaStorageManager
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.backup.BackupArchiveService
 import java.io.File
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.vision.MlKitVsdObjectDetector
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.vision.VsdObjectDetector
 
+/** Sovelluksen yhteiset palvelut. ML Kitin natiivitunnistin avataan vain pyynnön ajaksi. */
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     private val database = Room.databaseBuilder(appContext, AppDatabase::class.java, "aac.db")
@@ -24,6 +27,7 @@ class AppContainer(context: Context) {
     val settingsDataStore = SettingsDataStore(appContext.aacSettingsDataStore)
     val repository = AacRepository(database, settingsDataStore)
     val mediaStorageManager = MediaStorageManager(appContext)
+    val vsdObjectDetector: VsdObjectDetector = MlKitVsdObjectDetector(mediaStorageManager)
     val backupArchiveService = BackupArchiveService(repository, settingsDataStore,
         mediaStorageManager, File(appContext.cacheDir, "backup"))
     private val audioDelegate = lazy { AudioFeedbackService(appContext, mediaStorageManager, repository.settings) }

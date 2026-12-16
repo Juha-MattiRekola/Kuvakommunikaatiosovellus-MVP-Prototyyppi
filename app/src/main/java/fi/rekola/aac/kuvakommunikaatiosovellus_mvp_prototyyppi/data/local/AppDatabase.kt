@@ -13,6 +13,7 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvaresurssiEntity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.VsdHotspotEntity
 
+/** Paikallinen sanasto on käyttäjän omaa sisältöä. Skeemamuutos vaatii tiedot säilyttävän migraation. */
 @Database(
     entities = [KansioEntity::class, KuvakorttiEntity::class, KuvaresurssiEntity::class, VsdHotspotEntity::class],
     version = 2,

@@ -21,6 +21,7 @@ camerax = "1.5.3"
 json = "20251224"
 
 [libraries]
+mlkit-objectDetection = { module = "com.google.mlkit:object-detection", version = "17.0.2" }
 json-test = { module = "org.json:json", version.ref = "json" }
 androidx-camera-core = { module = "androidx.camera:camera-core", version.ref = "camerax" }
 androidx-camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }

@@ -24,6 +24,7 @@ internal data class BackupSettingsSnapshot(
     val hiddenLibraryImages: Set<String>,
 )
 
+/** Eristää pysyvät avaimet käyttöliittymästä. Vanhoista asennuksista puuttuvat valinnat saavat oletusarvot. */
 class SettingsDataStore(private val dataStore: DataStore<Preferences>) {
     val settings: Flow<AppSettings> = dataStore.data.map(::read)
 
@@ -61,7 +62,7 @@ class SettingsDataStore(private val dataStore: DataStore<Preferences>) {
             it[Keys.hiddenLibraryImages].orEmpty())
     }
 
-    // Restore settings and the content-specific counters in the same DataStore write.
+    // Palauta laskurit samalla kirjoituksella: tunnisteet viittaavat tuotuun sanastoon.
     suspend fun restoreSettings(settings: AppSettings, practiceCounts: String = "{}") {
         updateSettings(practiceCounts) { settings }
     }

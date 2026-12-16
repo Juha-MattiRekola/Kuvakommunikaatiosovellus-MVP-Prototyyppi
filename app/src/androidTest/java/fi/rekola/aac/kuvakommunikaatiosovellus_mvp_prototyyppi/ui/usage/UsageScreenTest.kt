@@ -105,7 +105,7 @@ class UsageScreenTest {
         compose.onNodeWithContentDescription("Kuvakortti: Vesi")
             .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
         val back = compose.onNodeWithContentDescription("Takaisin edelliseen kansioon").fetchSemanticsNode().boundsInRoot
-        val arrow = compose.onNodeWithContentDescription("Selaa kuvia oikealle").fetchSemanticsNode().boundsInRoot
+        val arrow = compose.onNodeWithContentDescription("Selaa kuvia alaspäin").fetchSemanticsNode().boundsInRoot
         assertFalse(back.overlaps(arrow))
         settings(testSettings.copy(wordSupportMode = WordSupportMode.SYLLABLES))
         compose.onNodeWithText("Tavutus: ve-si").assertIsDisplayed()
@@ -124,11 +124,11 @@ class UsageScreenTest {
         input.performTextReplacement(answer)
         compose.onNodeWithText("Vain aikuiselle").assertDoesNotExist()
         compose.onNodeWithText("Muokkaustila", substring = false).assertIsDisplayed()
-        compose.onNodeWithText("Asetukset", substring = false).performClick()
+        compose.onNodeWithContentDescription("Asetukset").performClick()
         compose.onNodeWithText("Näkymä ja asettelu").assertIsDisplayed()
         compose.onAllNodesWithText("Takaisin", substring = false).onFirst().performClick()
         compose.onNodeWithText("Muokkaustila", substring = false).assertIsDisplayed()
-        compose.onNodeWithText("Poistu muokkaustilasta").performClick()
+        compose.onNodeWithContentDescription("Poistu muokkaustilasta").performClick()
         compose.onNodeWithContentDescription("Avaa aikuisen lukitus").assertIsDisplayed()
     }
 

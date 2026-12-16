@@ -22,6 +22,15 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordFormsP
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdGeometry
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdHotspotCoords
 
+/**
+ * Aikuisen muokkausistunnon tilanhaltija. Kansion sisältö luetaan Roomista,
+ * mutta keskeneräinen muokkauserä elää vain tässä näkymämallissa. Välilehden
+ * vaihto tai laitteen kääntö ei tallenna eikä hylkää luonnoksia.
+ *
+ * Kumoamispino kuuluu istuntoon, ei yksittäiseen kansioon. Asetuksissa käynti
+ * säilyttää pinon, mutta varmuuskopion palautuksen jälkeen vanhat tunnisteet
+ * voivat tarkoittaa eri kohteita, joten pino on silloin tyhjennettävä.
+ */
 class EditViewModel(
     private val repository: EditRepository,
     private val purgeDeleted: suspend () -> Unit,
@@ -178,6 +187,7 @@ class EditViewModel(
         repository.moveContent(state.value.currentFolderId, id, folder, delta)
     }
 
+    /** Raahaus ja esteettömät siirtonuolet käyttävät samoja tunnisteita, eivät vierityksessä vaihtuvia ruutupaikkoja. */
     fun reorderContent(id: Long, targetId: Long, folder: Boolean) {
         val ids = if (folder) state.value.folders.map { it.folder.id } else state.value.cards.map { it.card.id }
         val from = ids.indexOf(id)
@@ -264,11 +274,12 @@ class EditViewModel(
             )
         }
     }
-    fun addHotspot(coords: VsdHotspotCoords): Long {
+    /** Negatiivinen tunniste erottaa luonnoksen uudet alueet tietokantaan jo tallennetuista alueista. */
+    fun addHotspot(coords: VsdHotspotCoords, label: String = "Uusi alue"): Long {
         val id = nextHotspotId--
         updateDraft { draft ->
             draft.copy(hotspots = draft.hotspots + VsdHotspotEntity(
-                id = id, folderId = checkNotNull(draft.folder).id, label = "Uusi alue",
+                id = id, folderId = checkNotNull(draft.folder).id, label = label,
                 shapeType = coords.shapeType, coordsJson = VsdGeometry.encode(coords),
                 scanIndex = (draft.hotspots.filterNot { it.isDeleted }.maxOfOrNull { it.scanIndex } ?: -1) + 1,
             ))
@@ -426,6 +437,7 @@ class EditViewModel(
         if (it.audioPath == path) it.copy(audioDurationMs = duration) else it
     }
 
+    /** Kirjaa vain erää varten luodut tiedostot, jotta peruutus ei poista kirjastosta lainattua kuvaa. */
     fun trackMedia(paths: List<String>) { draftMedia += paths.filterNot { it.startsWith("icon:") } }
     fun offerImages(paths: List<String>, newlyCreated: Boolean = true) {
         if (newlyCreated) trackMedia(paths)

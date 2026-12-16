@@ -13,6 +13,7 @@ data class WordForms(val syllables: String = "", val inflections: List<String> =
         WordSupportMode.INFLECTIONS -> inflections.joinToString(" · ")
     }
 
+    /** Säilyttää tutun valintajärjestyksen: uudet muodot lisätään käsin kirjoitettujen perään. */
     fun withInflectionSuggestions(suggestions: List<String>): WordForms {
         fun key(form: String) = Normalizer.normalize(form.trim(), Normalizer.Form.NFC).lowercase(finnishLocale)
         val seen = inflections.mapTo(mutableSetOf(), ::key)

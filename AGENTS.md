@@ -101,7 +101,7 @@ Lue aina arkkitehtuuri-, tietomalli- ja saavutettavuusvaatimukset tiedostosta `.
 - Asetusten Ohje ja lukitus -osion pikaopas neuvoo myös Androidin näytön kiinnityksen. Turvallisuusasetusten avaus käyttää tarkistettua varasiirtymää yleisasetuksiin. Sovellus ei ota laitehallintaoikeuksia.
 
 ## Käyttäjätestauksen parannuskierros 5
-- Käyttö- ja muokkausruudukon `AacGridLayout` jakaa sarakemäärän, suunnan, välit ja korttien mittasuhteet. Pystyasennossa vieritys on pystysuuntainen ja vaaka-asennossa vaakasuuntainen. Ydinsanat eivät muuta sisältöruudukon järjestystä; niitä voi muokata muokkaustilan tähtipainikkeesta.
+- Käyttö- ja muokkausruudukon `AacGridLayout` jakaa sarakemäärän, välit ja korttien mittasuhteet. Vaiheesta 7B alkaen vieritys on pystysuuntainen molemmissa asennoissa. Ydinsanat eivät muuta sisältöruudukon järjestystä; niitä voi muokata muokkaustilan tähtipainikkeesta.
 - Järjestä-tilassa kahva aloittaa raahauksen heti. Muu korttipinta vaatii 180 ms paikallaan pidon; aiempi liike jää ruudukon vieritykselle. Reunavieritys ja kohdepaikan korostus toimivat raahauksen aikana. Nosto tallentaa kohdetunnisteisiin perustuvan siirron yhdessä Room-transaktiossa. Valitun kohteen vähintään 52 dp:n siirtonuolet ovat alareunassa.
 - Tavallisen muokkaustilan pitkä painallus kestää vähintään 550 ms ja aloittaa muokkausvalinnan. Järjestä ja Poista ovat toisensa poissulkevia tiloja. Valittu kohde merkitään ylänurkan merkillä ja korostusreunuksella.
 - Taivutusehdotukset lisätään vain painikkeella: aiempi järjestys ja käsin syötetyt muodot säilyvät, ja vain uudet muodot lisätään loppuun kirjainkoosta riippumatta. Tavutus ja taivutusmuodot säilyvät samassa `word_forms`-JSONissa.

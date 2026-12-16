@@ -425,7 +425,7 @@ class AacRepository(
         require(existingCore + cards.count { it.card.isCoreWord && !it.card.isDeleted } <= CoreWordPolicy.LIMIT) {
             CoreWordPolicy.LIMIT_MESSAGE
         }
-        // Apply removals first so a full core bar can exchange cards in one transaction.
+        // Vapauta paikat ensin, jotta täyden ydinsanapalkin kortit voi vaihtaa yhdessä transaktiossa.
         cards.filter { it.card.id != 0L && !it.card.isCoreWord }.forEach { updateCard(it.card) }
         folders.forEach { row ->
             require(row.folder.title.isNotBlank()) { "Kirjoita kansion nimi." }

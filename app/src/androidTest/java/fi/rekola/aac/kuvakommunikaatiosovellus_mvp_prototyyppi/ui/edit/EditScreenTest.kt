@@ -59,6 +59,30 @@ class EditScreenTest {
         compose.activityRule.scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     }
 
+    @Test fun landscapeToolbarStaysOnOneRowAndModesKeepCardsTall() {
+        compose.activityRule.scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+        compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+        val tops = listOf("Poistu muokkaustilasta", "Muokkaa ydinsanoja", "Järjestä", "Poista", "Kumoa (0)", "Asetukset")
+            .map { label ->
+                compose.onNodeWithContentDescription(label).assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+                    .getUnclippedBoundsInRoot().top
+            }
+        assertEquals(1, tops.distinct().size)
+        compose.onNodeWithContentDescription("Kumoa (0)").assertIsNotEnabled()
+        val arrange = compose.onNodeWithContentDescription("Järjestä")
+        val delete = compose.onNodeWithContentDescription("Poista")
+        val tile = compose.onNodeWithContentDescription("Kuvakortti: Testikortti")
+        arrange.performClick().assertIsSelected()
+        val size = tile.getUnclippedBoundsInRoot()
+        assertTrue(size.height >= size.width || size.height >= 96.dp)
+        compose.onNodeWithContentDescription("Raahauskahva: Testikortti").performClick()
+        compose.onNodeWithText("Valittu kohde: 1 / 1").assertExists()
+        delete.performClick().assertIsSelected()
+        arrange.assertIsNotSelected()
+        tile.assertHeightIsEqualTo(size.height).performTouchInput { click() }
+        compose.onNodeWithText("Poista valitut (1)").assertIsEnabled()
+    }
+
     @Test fun doubleTapEditsWithoutUsageDelayAndBackSaves() {
         compose.onNodeWithContentDescription("Kuvakortti: Testikortti").performTouchInput { doubleClick() }
         compose.onNodeWithText("Tekstivastine").performTextReplacement("Tallennettu kortti")
@@ -132,15 +156,15 @@ class EditScreenTest {
     }
 
     @Test fun deleteModeSelectsWithOneTapAndUndoRestoresBeforeExit() {
-        compose.onNodeWithText("Poista", substring = false).performClick()
+        compose.onNodeWithContentDescription("Poista").performClick()
         compose.onNodeWithContentDescription("Kuvakortti: Testikortti").performTouchInput { click() }
         compose.onNodeWithText("Poista valitut (1)").assertIsEnabled().performClick()
         compose.waitUntil { edit.uiState.value.undoCount == 1 }
         assertNull(runBlocking { repository.observeCard(cardId).first() })
-        compose.onNodeWithText("Kumoa (1)").performClick()
+        compose.onNodeWithContentDescription("Kumoa (1)").performClick()
         compose.waitUntil { edit.uiState.value.undoCount == 0 }
         compose.onNodeWithContentDescription("Kuvakortti: Testikortti").assertIsDisplayed()
-        compose.onNodeWithText("Poistu muokkaustilasta").performClick()
+        compose.onNodeWithContentDescription("Poistu muokkaustilasta").performClick()
         compose.onNodeWithContentDescription("Avaa aikuisen lukitus").assertIsDisplayed()
         assertFalse(edit.uiState.value.sessionUnlocked)
     }
@@ -161,7 +185,7 @@ class EditScreenTest {
         compose.waitUntil { !edit.uiState.value.selectionMode && edit.uiState.value.cards.isEmpty() }
         tile.assertDoesNotExist()
         assertEquals(childId, runBlocking { repository.observeCard(cardId).first()!!.card.folderId })
-        compose.onNodeWithText("Kumoa (1)").performClick()
+        compose.onNodeWithContentDescription("Kumoa (1)").performClick()
         compose.waitUntil { edit.uiState.value.cards.any { it.card.id == cardId } }
         tile.assertIsDisplayed()
         assertEquals(folderId, runBlocking { repository.observeCard(cardId).first()!!.card.folderId })
@@ -200,6 +224,19 @@ class EditScreenTest {
         compose.waitUntil { edit.uiState.value.drafts.isEmpty() }
     }
 
+    @Test fun tabChangesKeepNameAndSyllablesInTheSameDraft() {
+        compose.onNodeWithContentDescription("Kuvakortti: Testikortti").performTouchInput { doubleClick() }
+        compose.onNodeWithText("Tekstivastine").performScrollTo().performTextReplacement("Omena")
+        compose.onNodeWithText("Ääni ja kieli").performClick()
+        compose.onNodeWithText("Tavutus").performScrollTo().performTextReplacement("o-me-na")
+        compose.onNodeWithText("Ulkoasu").performClick()
+        compose.onNodeWithText("Kuva ja nimi").performClick()
+        compose.onNodeWithText("Tekstivastine").assertTextContains("Omena")
+        compose.onNodeWithText("Ääni ja kieli").performClick()
+        compose.onNodeWithText("Tavutus").assertTextContains("o-me-na")
+        compose.onNodeWithText("Peruuta").performClick()
+    }
+
     @Test fun outsideTouchAndImeDoneClearTextFieldFocus() {
         compose.onNodeWithContentDescription("Kuvakortti: Testikortti").performTouchInput { doubleClick() }
         val name = compose.onNodeWithText("Tekstivastine")
@@ -207,7 +244,10 @@ class EditScreenTest {
         name.performImeAction()
         name.assertIsNotFocused()
         name.performClick().assertIsFocused()
-        compose.onNodeWithText("Äänivastine", substring = false).performScrollTo().performTouchInput { click() }
+        compose.onNodeWithText("Ääni ja kieli").performClick()
+        compose.onNodeWithText("Äänivastine", substring = false).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Ulkoasu").performClick()
+        compose.onNodeWithText("Kuva ja nimi").performClick()
         name.assertIsNotFocused()
 
         name.performScrollTo().performClick().assertIsFocused()
@@ -291,7 +331,7 @@ class EditScreenTest {
     }
 
     @Test fun protectionDialogClearsItsOwnFocusOnOutsideTouchAndDone() {
-        compose.onNodeWithText("Poistu muokkaustilasta").performClick()
+        compose.onNodeWithContentDescription("Poistu muokkaustilasta").performClick()
         runBlocking {
             repository.updateSettings { it.copy(editProtectionType = EditProtectionType.PIN, editPinCode = "0427") }
         }

@@ -64,6 +64,7 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.Sc
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.ScanCommand
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.vsd.VsdUsageView
 
+/** Käyttötilassa kosketus ja kytkinkäyttö ohjaavat samoja kohteita, eivät kahta eri valintapolkua. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UsageScreen(
@@ -346,30 +347,30 @@ private fun CommunicationGrid(
     key(state.currentFolderId, landscape) {
         val scroll = rememberLazyGridState()
         val keys = state.folders.map { "folder:${it.folder.id}" } + state.cards.map { "card:${it.card.id}" }
-        LaunchedEffect(state.scanKey, keys) {
-            val index = keys.indexOf(state.scanKey)
-            if (index >= 0 && scroll.layoutInfo.visibleItemsInfo.none { it.index == index }) scroll.animateScrollToItem(index)
-        }
         val scope = rememberCoroutineScope()
         BoxWithConstraints(modifier.fillMaxWidth()) {
-            val layout = AacGridLayout(state.settings, landscape, maxWidth)
+            val sideArrows = landscape && state.settings.showGridScrollArrows
+            val layout = AacGridLayout(state.settings, landscape, if (sideArrows) maxWidth - 52.dp else maxWidth)
             val count = layout.columns
+            LaunchedEffect(state.scanKey, keys, count, maxHeight) {
+                val index = keys.indexOf(state.scanKey)
+                if (index < 0) return@LaunchedEffect
+                // Pelkkä näkyvien joukkoon kuuluminen ei riitä: alareunassa voi näkyä vain viiva.
+                val info = scroll.layoutInfo
+                val item = info.visibleItemsInfo.firstOrNull { it.index == index }
+                if (item == null || item.offset.y < info.viewportStartOffset ||
+                    item.offset.y + item.size.height > info.viewportEndOffset
+                ) scroll.scrollToItem(index)
+            }
             val arrows: @Composable () -> Unit = {
                 AacIconButton(
-                    if (landscape) "Selaa kuvia vasemmalle" else "Selaa kuvia ylöspäin",
-                    if (landscape) Icons.Default.ChevronLeft else Icons.Default.KeyboardArrowUp,
+                    "Selaa kuvia ylöspäin", Icons.Default.KeyboardArrowUp,
                     scroll.canScrollBackward,
-                ) { scope.launch { scroll.animateScrollToItem(
-                    (scroll.firstVisibleItemIndex - if (landscape) count else count * 2).coerceAtLeast(0),
-                ) } }
+                ) { scope.launch { scroll.animateScrollBy(-scroll.layoutInfo.viewportSize.height.toFloat()) } }
                 AacIconButton(
-                    if (landscape) "Selaa kuvia oikealle" else "Selaa kuvia alaspäin",
-                    if (landscape) Icons.Default.ChevronRight else Icons.Default.KeyboardArrowDown,
+                    "Selaa kuvia alaspäin", Icons.Default.KeyboardArrowDown,
                     scroll.canScrollForward,
-                ) { scope.launch { scroll.animateScrollToItem(
-                    (scroll.firstVisibleItemIndex + if (landscape) count else count * 2)
-                        .coerceAtMost((state.folders.size + state.cards.size - 1).coerceAtLeast(0)),
-                ) } }
+                ) { scope.launch { scroll.animateScrollBy(scroll.layoutInfo.viewportSize.height.toFloat()) } }
             }
             Column(Modifier.fillMaxSize()) {
                 val content: LazyGridScope.() -> Unit = {
@@ -384,20 +385,16 @@ private fun CommunicationGrid(
                             shortenLabel = state.settings.shortenLongTileLabels)
                     }
                 }
-                if (landscape) Row(Modifier.weight(1f).fillMaxWidth()) {
-                    LazyHorizontalGrid(
-                        rows = GridCells.Fixed(1), state = scroll, modifier = Modifier.weight(1f).fillMaxHeight(),
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(count), state = scroll, modifier = Modifier.weight(1f).fillMaxHeight(),
                         contentPadding = PaddingValues(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        content = content,
+                        verticalArrangement = Arrangement.spacedBy(8.dp), content = content,
                     )
-                    if (state.settings.showGridScrollArrows) Column(
+                    if (sideArrows) Column(
                         Modifier.fillMaxHeight(), verticalArrangement = Arrangement.Center,
                     ) { arrows() }
-                } else LazyVerticalGrid(
-                    columns = GridCells.Fixed(count), state = scroll, modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp), content = content,
-                )
+                }
                 if (!state.isLoading && state.folders.isEmpty() && state.cards.isEmpty()) {
                     Text("Tässä kansiossa ei ole vielä kuvia.", Modifier.padding(12.dp))
                 }

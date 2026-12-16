@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
+/** Sovelluksen ainoa aktiviteetti sovittaa järjestelmäpalkit ja laitteistokytkimet näkyvään käyttötilaan. */
 class MainActivity : ComponentActivity() {
     private var lastActivity = LocalDateTime.now()
     private var usage: UsageViewModel? = null
@@ -97,7 +98,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             KuvakommunikaatiosovellusMVPPrototyyppiTheme {
-                // Reserve the same space when a swipe temporarily reveals the navigation bar.
+                // Pidä osumakohteet paikallaan, vaikka pyyhkäisy tuo järjestelmäpalkin hetkeksi näkyviin.
                 val insets = WindowInsets.safeDrawing.union(WindowInsets.navigationBarsIgnoringVisibility)
                 AacNavHost(usageViewModel, editViewModel, container, Modifier.windowInsetsPadding(insets))
             }

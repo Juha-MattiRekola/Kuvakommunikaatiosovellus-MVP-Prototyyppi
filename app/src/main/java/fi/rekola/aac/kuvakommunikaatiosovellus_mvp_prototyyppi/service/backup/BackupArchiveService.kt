@@ -22,6 +22,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+/**
+ * Siirtää sisällön, asetukset ja median ZIP-virtana ilman palvelinta. Palautus tarkastaa
+ * arkiston työkansiossa ennen tietojen vaihtoa, jotta viallinen tuonti ei syrjäytä toimivaa sanastoa.
+ */
 class BackupArchiveService(
     private val repository: BackupRepository,
     private val settings: SettingsDataStore,

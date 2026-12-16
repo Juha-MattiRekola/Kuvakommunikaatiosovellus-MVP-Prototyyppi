@@ -85,6 +85,15 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.SectionCard
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.SectionTabs
+
+private val settingsTabs = listOf(
+    "Ulkoasu", "Ääni ja kieli", "Kosketus ja skannaus", "Lukitus ja näyttö", "Varmuuskopio ja ohje",
+)
+
+/** Asetukset tallentuvat näkymämallin kautta. PIN-koodi ja ajat vaativat erillisen vahvistuksen. */
 @Composable
 fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -101,6 +110,9 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     val input = rememberEditorInput()
+    var section by rememberSaveable { mutableStateOf(0) }
+    // Säilytä myös keskeneräiset kellonajat ja kunkin välilehden oma vierityskohta.
+    val sections = rememberSaveableStateHolder()
     val leaveSettings = {
         input.dismiss()
         viewModel.leaveSettings(onBack)
@@ -152,282 +164,330 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
             }
         },
     ) { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding).then(input.outsideTouchModifier())
-                .verticalScroll(rememberScrollState()).padding(16.dp).padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text("Asetukset", style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.semantics { heading() })
-            SettingsButton("Pikaohje", !state.isBusy) {
+        Column(Modifier.fillMaxSize().padding(padding).then(input.outsideTouchModifier())) {
+            SectionTabs(settingsTabs, section) {
                 input.dismiss()
-                showQuickGuide = true
+                section = it
             }
-            Text("Muutokset tallentuvat automaattisesti. PIN-koodi ja ajat tallennetaan omilla painikkeilla.")
-            if (state.isLoading) {
-                CircularProgressIndicator(Modifier.semantics { contentDescription = "Asetuksia ladataan" })
-            }
-            if (state.pendingWrites > 0) StatusText("Asetuksia tallennetaan…")
-            state.operation?.let {
-                val message = when (it) {
-                    SettingsOperation.PREVIEW -> "Puheen kokeilua käynnistetään…"
-                    SettingsOperation.EXPORT -> "Varmuuskopiota tallennetaan. Odota…"
-                    SettingsOperation.RESTORE -> "Varmuuskopiota palautetaan. Odota…"
-                    SettingsOperation.STOP_AUDIO -> "Puhetta pysäytetään…"
-                    SettingsOperation.RESET_PRACTICE -> "Harjoittelukertoja nollataan…"
-                }
-                CircularProgressIndicator(Modifier.semantics { contentDescription = message })
-                StatusText(message)
-                Text("Älä sulje sovellusta kesken toiminnon.")
-            }
-            state.error?.let { StatusText(it, error = true) }
-            state.message?.let { StatusText(it) }
+            sections.SaveableStateProvider(section) {
+                Column(
+                    Modifier.fillMaxSize()
+                        .verticalScroll(rememberScrollState()).padding(16.dp).padding(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("Asetukset", style = MaterialTheme.typography.headlineMedium,
+                        modifier = Modifier.semantics { heading() })
+                    Text("Muutokset tallentuvat automaattisesti. PIN-koodi ja ajat tallennetaan omilla painikkeilla.")
+                    if (state.isLoading) {
+                        CircularProgressIndicator(Modifier.semantics { contentDescription = "Asetuksia ladataan" })
+                    }
+                    if (state.pendingWrites > 0) StatusText("Asetuksia tallennetaan…")
+                    state.operation?.let {
+                        val message = when (it) {
+                            SettingsOperation.PREVIEW -> "Puheen kokeilua käynnistetään…"
+                            SettingsOperation.EXPORT -> "Varmuuskopiota tallennetaan. Odota…"
+                            SettingsOperation.RESTORE -> "Varmuuskopiota palautetaan. Odota…"
+                            SettingsOperation.STOP_AUDIO -> "Puhetta pysäytetään…"
+                            SettingsOperation.RESET_PRACTICE -> "Harjoittelukertoja nollataan…"
+                        }
+                        CircularProgressIndicator(Modifier.semantics { contentDescription = message })
+                        StatusText(message)
+                        Text("Älä sulje sovellusta kesken toiminnon.")
+                    }
+                    state.error?.let { StatusText(it, error = true) }
+                    state.message?.let { StatusText(it) }
 
-            SectionHeading("Näkymä ja asettelu")
-            SettingSlider("Sarakkeita pystyasennossa", settings.portraitColumns.toFloat(), 1f..5f, 3,
-                state.canEdit, { "${it.roundToInt()}" }) { value ->
-                viewModel.changeSettings { it.copy(portraitColumns = value.roundToInt()) }
-            }
-            SettingSlider("Sarakkeita vaaka-asennossa", settings.landscapeColumns.toFloat(), 2f..8f, 5,
-                state.canEdit, { "${it.roundToInt()}" }) { value ->
-                viewModel.changeSettings { it.copy(landscapeColumns = value.roundToInt()) }
-            }
-            SettingSwitch("Näytä viestipalkki", settings.showMessageBar, state.canEdit) { value ->
-                viewModel.changeSettings { it.copy(showMessageBar = value) }
-            }
-            SettingSwitch("Älykäs lausemuotoilu ja välimerkit",
-                settings.smartSentenceFormatting, state.canEdit) { value ->
-                viewModel.changeSettings { it.copy(smartSentenceFormatting = value) }
-            }
-            Text("Lisää viestipalkkiin välimerkkipainikkeet, automaattiset alkukirjaimet ja " +
-                "yksinkertaisen suomenkielisen lausetaivutuksen.")
-            SettingSwitch("Lyhennä pitkät nimet ruudukossa", settings.shortenLongTileLabels, state.canEdit) { value ->
-                viewModel.changeSettings { it.copy(shortenLongTileLabels = value) }
-            }
-            Text("Pitkät tekstit katkaistaan yhdellä rivillä (...), jotta kuvakorttien, kansioiden ja tilannekuvien " +
-                "kuvat pysyvät suurina. Viestipalkissa ja suurennetussa näkymässä teksti näkyy aina kokonaan.")
-            SettingSwitch("Näytä viestipalkin nuolipainikkeet", settings.showMessageBarArrows, state.canEdit) { value ->
-                viewModel.changeSettings { it.copy(showMessageBarArrows = value) }
-            }
-            SettingChoices("Navigointi- ja ydinsanapalkin sijainti", settings.navBarPosition,
-                listOf(NavBarPosition.BOTTOM to "Alareuna", NavBarPosition.TOP to "Yläreuna",
-                    NavBarPosition.LEFT to "Vasen laita", NavBarPosition.RIGHT to "Oikea laita"), state.canEdit) { value ->
-                viewModel.changeSettings { it.copy(navBarPosition = value) }
-            }
-            SettingSwitch("Piilota puhelimen alareunan navigaatiopainikkeet",
-                settings.hideSystemNavigationBar, state.canEdit) { value ->
-                viewModel.changeSettings { it.copy(hideSystemNavigationBar = value) }
-            }
-            Text("Piilottaa Androidin paluu-, koti- ja yleiskatsauspainikkeet vahinkopainallusten estämiseksi. " +
-                "Painikkeet saa näkyviin pyyhkäisemällä alareunasta ylöspäin.")
-            SettingSwitch("Näytä kuvakorttien selausnuolet", settings.showGridScrollArrows, state.canEdit) { value ->
-                viewModel.changeSettings { it.copy(showGridScrollArrows = value) }
-            }
-
-            SectionHeading("Painallukset ja palaute")
-            Text("Nämä painallusviiveet koskevat vain käyttötilaa. Muokkaustilassa ei ole viiveitä.")
-            SettingSlider("Painalluksen vähimmäiskesto", settings.minPressDurationMs.toFloat(), 0f..1500f, 14,
-                state.canEdit, { "${it.roundToInt()} ms" }) { value ->
-                viewModel.changeSettings { it.copy(minPressDurationMs = (value / 100).roundToLong() * 100) }
-            }
-            SettingSlider("Peräkkäisten painallusten estoaika", settings.doubleTapBlockMs.toFloat(),
-                0f..4000f, 15, state.canEdit, { "${it.roundToInt()} ms" }) { value ->
-                viewModel.changeSettings { it.copy(doubleTapBlockMs = (value / 250).roundToLong() * 250) }
-            }
-            Text("Estoaika muuttuu 250 millisekunnin välein. Nykyinen arvo säilyy, kunnes muutat sitä.")
-            SettingChoices("Kortin suurennus", settings.enlargeSpeed,
-                listOf(EnlargeSpeed.OFF to "Pois", EnlargeSpeed.SLOW to "Hidas",
-                    EnlargeSpeed.MEDIUM to "Keskinopea", EnlargeSpeed.FAST to "Nopea"), state.canEdit) { value ->
-                viewModel.changeSettings { it.copy(enlargeSpeed = value) }
-            }
-            SettingSwitch("Haptinen värinäpalaute", settings.hapticFeedbackEnabled, state.canEdit) { value ->
-                viewModel.changeSettings { it.copy(hapticFeedbackEnabled = value) }
-            }
-            if (settings.hapticFeedbackEnabled) {
-                hapticWarning?.let { StatusText(it, error = true) }
-            }
-            SettingsButton("Avaa laitteen värinäasetukset", state.canEdit) {
-                input.dismiss()
-                openDeviceSettings(context, Settings.ACTION_SOUND_SETTINGS,
-                    "Laitteen värinäasetuksia tai asetuksia ei voitu avata.", viewModel::reportExternalError)
-            }
-            Text("Tarkista avautuvasta valikosta Värinä ja kosketuspalaute.",
-                Modifier.fillMaxWidth(), maxLines = 1, style = MaterialTheme.typography.bodySmall)
-
-            SectionHeading("Ääni ja puhe")
-            SettingSlider("Äänenvoimakkuus", settings.globalAudioVolume, 0f..1f, 9,
-                state.canEdit, { "${(it * 100).roundToInt()} %" }) { value ->
-                viewModel.changeSettings { it.copy(globalAudioVolume = value) }
-            }
-            SettingSlider("Puheen nopeus", settings.globalSpeechRate, 0.5f..2f, 14,
-                state.canEdit, ::multiplierText) { value ->
-                viewModel.changeSettings { it.copy(globalSpeechRate = value) }
-            }
-            SettingSlider("Puheen korkeus", settings.globalSpeechPitch, 0.5f..2f, 14,
-                state.canEdit, ::multiplierText) { value ->
-                viewModel.changeSettings { it.copy(globalSpeechPitch = value) }
-            }
-            SettingSwitch("Puhu korttia painettaessa", settings.speakOnCardTap, state.canEdit) { value ->
-                viewModel.changeSettings { it.copy(speakOnCardTap = value) }
-            }
-            val audioStatus = when {
-                !state.audioState.isTtsReady -> "Suomenkielinen puhepalvelu ei ole vielä valmis."
-                !state.audioState.finnishVoiceAvailable -> "Suomenkielinen puheääni puuttuu. Asenna ääni laitteen puheasetuksista."
-                else -> "Suomenkielinen puheääni on käytettävissä."
-            }
-            StatusText(audioStatus)
-            state.audioState.errorMessage?.let { StatusText(it, error = true) }
-            if (state.audioState.isSpeaking) StatusText("Puhetta toistetaan.")
-            SettingsButton("Kokeile puhetta", state.canEdit && state.audioState.isTtsReady &&
-                state.audioState.finnishVoiceAvailable, viewModel::previewAudio)
-            SettingsButton("Avaa laitteen puheasetukset", state.canEdit) {
-                input.dismiss()
-                openSpeechSettings(context, viewModel::reportExternalError)
-            }
-            SettingChoices("Sanojen tuki", settings.wordSupportMode,
-                listOf(WordSupportMode.OFF to "Pois", WordSupportMode.SYLLABLES to "Tavutus",
-                    WordSupportMode.INFLECTIONS to "Taivutusmuodot"), state.canEdit) { value ->
-                viewModel.changeSettings { it.copy(wordSupportMode = value) }
-            }
-            SettingSwitch("Tavuta vain kolme ensimmäistä kertaa", settings.syllableLimitFirstThree,
-                state.canEdit) { value ->
-                viewModel.changeSettings { it.copy(syllableLimitFirstThree = value) }
-            }
-            Text("Tavutus-tilassa jokaisella kortilla, kansiolla ja tilannekuvan alueella on omat kolme " +
-                "harjoittelukertaa. Sen jälkeen näytetään ja puhutaan tavallinen sana. " +
-                "Kerrat säilyvät myös sovelluksen sulkemisen jälkeen. Pois päältä tavutetaan aina.")
-            Button(
-                onClick = viewModel::resetPracticeCounts,
-                enabled = state.canEdit,
-                colors = if (state.practiceResetSaved) ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF176B32), contentColor = Color.White,
-                ) else ButtonDefaults.buttonColors(),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics {
-                    if (state.practiceResetSaved) stateDescription = "Nollattu"
-                },
-            ) { Text(if (state.practiceResetSaved) "Harjoittelukerrat nollattu" else "Nollaa tavutuksen harjoittelukerrat") }
-
-            SectionHeading("Skannaus ja kytkinohjaus")
-            SettingSwitch("Skannaustoiminto käytössä", settings.scanModeEnabled, state.canEdit) { value ->
-                viewModel.changeSettings { it.copy(scanModeEnabled = value) }
-            }
-            Text("Skannaus korostaa yhden kohteen kerrallaan. Valitse korostettu kohde kytkimellä.")
-            SettingChoices("Skannaustapa", settings.scanMethod,
-                listOf(ScanMethod.AUTOMATIC to "Automaattinen (1 kytkin tai näyttökosketus)",
-                    ScanMethod.MANUAL to "Manuaalinen (2 kytkintä)"), state.canEdit) { value ->
-                viewModel.changeSettings { it.copy(scanMethod = value) }
-            }
-            if (settings.scanMethod == ScanMethod.AUTOMATIC) {
-                SettingSlider("Skannausviive", settings.scanIntervalMs / 1000f, 1f..5f, 7,
-                    state.canEdit, { String.format(Locale.forLanguageTag("fi-FI"), "%.1f s", it) }) { value ->
-                    viewModel.changeSettings { it.copy(scanIntervalMs = (value * 2).roundToLong() * 500L) }
-                }
-            }
-            SettingSwitch("Sisällytä navigaatio- ja ydinsanapalkki skannaukseen",
-                settings.scanIncludeNavigation, state.canEdit) { value ->
-                viewModel.changeSettings { it.copy(scanIncludeNavigation = value) }
-            }
-            SettingSwitch("Näytä Seuraava- ja Valitse-painikkeet", settings.scanShowManualControls,
-                state.canEdit) { value ->
-                viewModel.changeSettings { it.copy(scanShowManualControls = value) }
-            }
-            Text("Bluetooth-kytkin voi toimia näppäimistönä. Valitse: Enter, keskimmäinen nuolipainike " +
-                "tai äänenvoimakkuus ylös. Automaattisessa skannauksessa myös välilyönti tai näytön kosketus valitsee. " +
-                "Manuaalisessa skannauksessa Seuraava: välilyönti, sarkain, nuoli oikealle tai alas tai äänenvoimakkuus alas. " +
-                "Lukosta pääset aikuisen muokkaustilaan.")
-
-            SectionHeading("Muokkaustilan suojaus")
-            SettingChoices("Muokkauksen avaaminen", state.selectedProtection,
-                listOf(EditProtectionType.MATH to "Kertolasku", EditProtectionType.PIN to "PIN-koodi",
-                    EditProtectionType.SWIPE to "Kolmen sormen pyyhkäisy", EditProtectionType.NONE to "Ei suojausta"),
-                state.canEdit, viewModel::selectProtection)
-            if (state.selectedProtection == EditProtectionType.PIN) {
-                Text("Kirjoita uusi nelinumeroinen PIN-koodi ja tallenna se. Nykyistä koodia ei näytetä. " +
-                    "PIN-suojaus otetaan käyttöön vasta tallennuksen jälkeen.")
-                NumberField("Uusi PIN-koodi", state.pinInput, viewModel::editPin, input, state.canEdit,
-                    password = true, isError = state.pinError != null)
-                state.pinError?.let { StatusText(it, error = true) }
-                SettingsButton("Tallenna PIN-koodi", state.canEdit && state.pendingWrites == 0) {
-                    input.dismiss()
-                    viewModel.savePin()
-                }
-            }
-            if (state.selectedProtection == EditProtectionType.NONE) {
-                Text("Ilman suojausta lapsi voi avata muokkaustilan.")
-            }
-
-            SectionHeading("Näytön pitäminen päällä")
-            Text("Lepotilan esto pitää näytön päällä vähintään valitun ajan. Jos puhelimen oma näytön aikakatkaisu on pidempi, puhelimen asetus on voimassa pidempään.")
-            SettingsButton("Avaa puhelimen näyttöasetukset", state.canEdit) {
-                input.dismiss()
-                openDeviceSettings(context, Settings.ACTION_DISPLAY_SETTINGS,
-                    "Laitteen näyttöasetuksia tai asetuksia ei voitu avata.", viewModel::reportExternalError)
-            }
-            Text("Valitse avautuvasta valikosta Näytön aikakatkaisu.",
-                Modifier.fillMaxWidth(), maxLines = 1, style = MaterialTheme.typography.bodySmall)
-            SettingChoices("Pidä näyttö päällä", settings.keepScreenOnMode,
-                listOf(KeepScreenOnMode.OFF to "Pois",
-                    KeepScreenOnMode.ALWAYS to "Aina päällä",
-                    KeepScreenOnMode.DURATION to "Aikajakso",
-                    KeepScreenOnMode.UNTIL_TIME to "Kellonaikaan asti"), state.canEdit) { value ->
-                viewModel.changeSettings { it.copy(keepScreenOnMode = value) }
-            }
-            if (settings.keepScreenOnMode == KeepScreenOnMode.DURATION) {
-                Text("Näyttö pysyy päällä valitun ajan viimeisestä kosketuksesta.")
-                var minutes by rememberSaveable(settings.keepScreenOnMinutes) {
-                    mutableStateOf(settings.keepScreenOnMinutes.toString())
-                }
-                NumberField("Aika minuutteina (1–1440)", minutes, { minutes = it }, input, state.canEdit,
-                    isError = state.timeError != null, saved = state.savedTimeField == SavedTimeField.DURATION)
-                if (state.savedTimeField == SavedTimeField.DURATION) StatusText("Tallennettu")
-                SettingsButton("Tallenna aika", state.canEdit && state.pendingWrites == 0) {
-                    input.dismiss()
-                    viewModel.saveDuration(minutes)
-                }
-            }
-            if (settings.keepScreenOnMode == KeepScreenOnMode.UNTIL_TIME) {
-                var hour by rememberSaveable(settings.keepScreenOnUntilHour) {
-                    mutableStateOf(settings.keepScreenOnUntilHour.toString())
-                }
-                var minute by rememberSaveable(settings.keepScreenOnUntilMinute) {
-                    mutableStateOf(settings.keepScreenOnUntilMinute.toString())
-                }
-                NumberField("Tunnit (0–23)", hour, { hour = it }, input, state.canEdit,
-                    isError = state.timeError != null, saved = state.savedTimeField == SavedTimeField.UNTIL_TIME)
-                NumberField("Minuutit (0–59)", minute, { minute = it }, input, state.canEdit,
-                    isError = state.timeError != null, saved = state.savedTimeField == SavedTimeField.UNTIL_TIME)
-                if (state.savedTimeField == SavedTimeField.UNTIL_TIME) StatusText("Tallennettu")
-                SettingsButton("Tallenna kellonaika", state.canEdit && state.pendingWrites == 0) {
-                    input.dismiss()
-                    viewModel.saveUntilTime(hour, minute)
-                }
-            }
-            state.timeError?.let { StatusText(it, error = true) }
-
-            SectionHeading("Varmuuskopiointi")
-            Text("Varmuuskopio sisältää kansiot, kuvakortit, kuvat, äänitteet ja asetukset. " +
-                "Valitse tallennuspaikaksi esimerkiksi laitteen muisti tai Google Drive.")
-            Text("Varmuuskopio sisältää kuvat, äänitteet ja asetukset, myös PIN-koodin. " +
-                "Tiedostoa ei salata. Säilytä se turvallisessa paikassa.")
-            SettingsButton("Tallenna varmuuskopio (ZIP)", state.canEdit) {
-                input.dismiss()
-                try {
-                    createBackup.launch("kuvakommunikaatio-${LocalDate.now()}.zip")
-                } catch (_: ActivityNotFoundException) {
-                    viewModel.reportExternalError("Tiedoston tallennusvalitsinta ei löydy tältä laitteelta.")
-                } catch (_: SecurityException) {
-                    viewModel.reportExternalError("Tiedoston tallennusvalitsinta ei voi avata.")
-                }
-            }
-            SettingsButton("Palauta varmuuskopio (ZIP)", state.canEdit) {
-                input.dismiss()
-                try {
-                    openBackup.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
-                } catch (_: ActivityNotFoundException) {
-                    viewModel.reportExternalError("Tiedoston valitsinta ei löydy tältä laitteelta.")
-                } catch (_: SecurityException) {
-                    viewModel.reportExternalError("Tiedoston valitsinta ei voi avata.")
+                    when (section) {
+                        0 -> {
+                            SectionCard {
+                                SectionHeading("Näkymä ja asettelu")
+                                SettingSlider("Sarakkeita pystyasennossa", settings.portraitColumns.toFloat(), 1f..5f, 3,
+                                    state.canEdit, { "${it.roundToInt()}" }) { value ->
+                                    viewModel.changeSettings { it.copy(portraitColumns = value.roundToInt()) }
+                                }
+                                SettingSlider("Sarakkeita rivillä (vaakataso)", settings.landscapeGridColumns.toFloat(), 3f..7f, 3,
+                                    state.canEdit, { "${it.roundToInt()}" }) { value ->
+                                    viewModel.changeSettings { it.copy(landscapeColumns = value.roundToInt()) }
+                                }
+                                SettingSwitch("Lyhennä pitkät nimet ruudukossa", settings.shortenLongTileLabels, state.canEdit) { value ->
+                                    viewModel.changeSettings { it.copy(shortenLongTileLabels = value) }
+                                }
+                                Text("Pitkät tekstit katkaistaan yhdellä rivillä (...), jotta kuvakorttien, kansioiden ja tilannekuvien " +
+                                    "kuvat pysyvät suurina. Viestipalkissa ja suurennetussa näkymässä teksti näkyy aina kokonaan.")
+                                HorizontalDivider()
+                                SettingSwitch("Näytä kuvakorttien selausnuolet", settings.showGridScrollArrows, state.canEdit) { value ->
+                                    viewModel.changeSettings { it.copy(showGridScrollArrows = value) }
+                                }
+                                Text("Selaa kuvakortteja pyyhkäisemällä ylös tai alas tai käytä nuolipainikkeita.")
+                            }
+                            SectionCard {
+                                SectionHeading("Viestipalkki ja navigointi")
+                                SettingSwitch("Näytä viestipalkki", settings.showMessageBar, state.canEdit) { value ->
+                                    viewModel.changeSettings { it.copy(showMessageBar = value) }
+                                }
+                                HorizontalDivider()
+                                SettingSwitch("Näytä viestipalkin nuolipainikkeet", settings.showMessageBarArrows, state.canEdit) { value ->
+                                    viewModel.changeSettings { it.copy(showMessageBarArrows = value) }
+                                }
+                                HorizontalDivider()
+                                SettingChoices("Navigointi- ja ydinsanapalkin sijainti", settings.navBarPosition,
+                                    listOf(NavBarPosition.BOTTOM to "Alareuna", NavBarPosition.TOP to "Yläreuna",
+                                        NavBarPosition.LEFT to "Vasen laita", NavBarPosition.RIGHT to "Oikea laita"), state.canEdit) { value ->
+                                    viewModel.changeSettings { it.copy(navBarPosition = value) }
+                                }
+                            }
+                        }
+                        1 -> {
+                            SectionCard {
+                                SectionHeading("Ääni ja puhe")
+                                SettingSlider("Äänenvoimakkuus", settings.globalAudioVolume, 0f..1f, 9,
+                                    state.canEdit, { "${(it * 100).roundToInt()} %" }) { value ->
+                                    viewModel.changeSettings { it.copy(globalAudioVolume = value) }
+                                }
+                                SettingSlider("Puheen nopeus", settings.globalSpeechRate, 0.5f..2f, 14,
+                                    state.canEdit, ::multiplierText) { value ->
+                                    viewModel.changeSettings { it.copy(globalSpeechRate = value) }
+                                }
+                                SettingSlider("Puheen korkeus", settings.globalSpeechPitch, 0.5f..2f, 14,
+                                    state.canEdit, ::multiplierText) { value ->
+                                    viewModel.changeSettings { it.copy(globalSpeechPitch = value) }
+                                }
+                                SettingSwitch("Puhu korttia painettaessa", settings.speakOnCardTap, state.canEdit) { value ->
+                                    viewModel.changeSettings { it.copy(speakOnCardTap = value) }
+                                }
+                                val audioStatus = when {
+                                    !state.audioState.isTtsReady -> "Suomenkielinen puhepalvelu ei ole vielä valmis."
+                                    !state.audioState.finnishVoiceAvailable -> "Suomenkielinen puheääni puuttuu. Asenna ääni laitteen puheasetuksista."
+                                    else -> "Suomenkielinen puheääni on käytettävissä."
+                                }
+                                StatusText(audioStatus)
+                                state.audioState.errorMessage?.let { StatusText(it, error = true) }
+                                if (state.audioState.isSpeaking) StatusText("Puhetta toistetaan.")
+                                SettingsButton("Kokeile puhetta", state.canEdit && state.audioState.isTtsReady &&
+                                    state.audioState.finnishVoiceAvailable, viewModel::previewAudio)
+                                SettingsButton("Avaa laitteen puheasetukset", state.canEdit) {
+                                    input.dismiss()
+                                    openSpeechSettings(context, viewModel::reportExternalError)
+                                }
+                            }
+                            SectionCard {
+                                SettingChoices("Sanojen tuki", settings.wordSupportMode,
+                                    listOf(WordSupportMode.OFF to "Pois", WordSupportMode.SYLLABLES to "Tavutus",
+                                        WordSupportMode.INFLECTIONS to "Taivutusmuodot"), state.canEdit) { value ->
+                                    viewModel.changeSettings { it.copy(wordSupportMode = value) }
+                                }
+                                HorizontalDivider()
+                                SettingSwitch("Tavuta vain kolme ensimmäistä kertaa", settings.syllableLimitFirstThree,
+                                    state.canEdit) { value ->
+                                    viewModel.changeSettings { it.copy(syllableLimitFirstThree = value) }
+                                }
+                                Text("Tavutus-tilassa jokaisella kortilla, kansiolla ja tilannekuvan alueella on omat kolme " +
+                                    "harjoittelukertaa. Sen jälkeen näytetään ja puhutaan tavallinen sana. " +
+                                    "Kerrat säilyvät myös sovelluksen sulkemisen jälkeen. Pois päältä tavutetaan aina.")
+                                Button(
+                                    onClick = viewModel::resetPracticeCounts,
+                                    enabled = state.canEdit,
+                                    colors = if (state.practiceResetSaved) ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF176B32), contentColor = Color.White,
+                                    ) else ButtonDefaults.buttonColors(),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics {
+                                        if (state.practiceResetSaved) stateDescription = "Nollattu"
+                                    },
+                                ) { Text(if (state.practiceResetSaved) "Harjoittelukerrat nollattu" else "Nollaa tavutuksen harjoittelukerrat") }
+                                HorizontalDivider()
+                                SettingSwitch("Älykäs lausemuotoilu ja välimerkit",
+                                    settings.smartSentenceFormatting, state.canEdit) { value ->
+                                    viewModel.changeSettings { it.copy(smartSentenceFormatting = value) }
+                                }
+                                Text("Lisää viestipalkkiin välimerkkipainikkeet, automaattiset alkukirjaimet ja " +
+                                    "yksinkertaisen suomenkielisen lausetaivutuksen.")
+                            }
+                        }
+                        2 -> {
+                            SectionCard {
+                                SectionHeading("Painallukset ja palaute")
+                                Text("Nämä painallusviiveet koskevat vain käyttötilaa. Muokkaustilassa ei ole viiveitä.")
+                                SettingSlider("Painalluksen vähimmäiskesto", settings.minPressDurationMs.toFloat(), 0f..1500f, 14,
+                                    state.canEdit, { "${it.roundToInt()} ms" }) { value ->
+                                    viewModel.changeSettings { it.copy(minPressDurationMs = (value / 100).roundToLong() * 100) }
+                                }
+                                SettingSlider("Peräkkäisten painallusten estoaika", settings.doubleTapBlockMs.toFloat(),
+                                    0f..4000f, 15, state.canEdit, { "${it.roundToInt()} ms" }) { value ->
+                                    viewModel.changeSettings { it.copy(doubleTapBlockMs = (value / 250).roundToLong() * 250) }
+                                }
+                                Text("Estoaika muuttuu 250 millisekunnin välein. Nykyinen arvo säilyy, kunnes muutat sitä.")
+                                HorizontalDivider()
+                                SettingChoices("Kortin suurennus", settings.enlargeSpeed,
+                                    listOf(EnlargeSpeed.OFF to "Pois", EnlargeSpeed.SLOW to "Hidas",
+                                        EnlargeSpeed.MEDIUM to "Keskinopea", EnlargeSpeed.FAST to "Nopea"), state.canEdit) { value ->
+                                    viewModel.changeSettings { it.copy(enlargeSpeed = value) }
+                                }
+                                HorizontalDivider()
+                                SettingSwitch("Haptinen värinäpalaute", settings.hapticFeedbackEnabled, state.canEdit) { value ->
+                                    viewModel.changeSettings { it.copy(hapticFeedbackEnabled = value) }
+                                }
+                                if (settings.hapticFeedbackEnabled) {
+                                    hapticWarning?.let { StatusText(it, error = true) }
+                                }
+                                SettingsButton("Avaa laitteen värinäasetukset", state.canEdit) {
+                                    input.dismiss()
+                                    openDeviceSettings(context, Settings.ACTION_SOUND_SETTINGS,
+                                        "Laitteen värinäasetuksia tai asetuksia ei voitu avata.", viewModel::reportExternalError)
+                                }
+                                Text("Tarkista avautuvasta valikosta Värinä ja kosketuspalaute.",
+                                    Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall)
+                            }
+                            SectionCard {
+                                SectionHeading("Skannaus ja kytkinohjaus")
+                                SettingSwitch("Skannaustoiminto käytössä", settings.scanModeEnabled, state.canEdit) { value ->
+                                    viewModel.changeSettings { it.copy(scanModeEnabled = value) }
+                                }
+                                Text("Skannaus korostaa yhden kohteen kerrallaan. Valitse korostettu kohde kytkimellä.")
+                                SettingChoices("Skannaustapa", settings.scanMethod,
+                                    listOf(ScanMethod.AUTOMATIC to "Automaattinen (1 kytkin tai näyttökosketus)",
+                                        ScanMethod.MANUAL to "Manuaalinen (2 kytkintä)"), state.canEdit) { value ->
+                                    viewModel.changeSettings { it.copy(scanMethod = value) }
+                                }
+                                if (settings.scanMethod == ScanMethod.AUTOMATIC) {
+                                    SettingSlider("Skannausviive", settings.scanIntervalMs / 1000f, 1f..5f, 7,
+                                        state.canEdit, { String.format(Locale.forLanguageTag("fi-FI"), "%.1f s", it) }) { value ->
+                                        viewModel.changeSettings { it.copy(scanIntervalMs = (value * 2).roundToLong() * 500L) }
+                                    }
+                                }
+                                HorizontalDivider()
+                                SettingSwitch("Sisällytä navigaatio- ja ydinsanapalkki skannaukseen",
+                                    settings.scanIncludeNavigation, state.canEdit) { value ->
+                                    viewModel.changeSettings { it.copy(scanIncludeNavigation = value) }
+                                }
+                                HorizontalDivider()
+                                SettingSwitch("Näytä Seuraava- ja Valitse-painikkeet", settings.scanShowManualControls,
+                                    state.canEdit) { value ->
+                                    viewModel.changeSettings { it.copy(scanShowManualControls = value) }
+                                }
+                                Text("Bluetooth-kytkin voi toimia näppäimistönä. Valitse: Enter, keskimmäinen nuolipainike " +
+                                    "tai äänenvoimakkuus ylös. Automaattisessa skannauksessa myös välilyönti tai näytön kosketus valitsee. " +
+                                    "Manuaalisessa skannauksessa Seuraava: välilyönti, sarkain, nuoli oikealle tai alas tai äänenvoimakkuus alas. " +
+                                    "Lukosta pääset aikuisen muokkaustilaan.")
+                            }
+                        }
+                        3 -> {
+                            SectionCard {
+                                SectionHeading("Muokkaustilan suojaus")
+                                SettingChoices("Muokkauksen avaaminen", state.selectedProtection,
+                                    listOf(EditProtectionType.MATH to "Kertolasku", EditProtectionType.PIN to "PIN-koodi",
+                                        EditProtectionType.SWIPE to "Kolmen sormen pyyhkäisy", EditProtectionType.NONE to "Ei suojausta"),
+                                    state.canEdit, viewModel::selectProtection)
+                                if (state.selectedProtection == EditProtectionType.PIN) {
+                                    Text("Kirjoita uusi nelinumeroinen PIN-koodi ja tallenna se. Nykyistä koodia ei näytetä. " +
+                                        "PIN-suojaus otetaan käyttöön vasta tallennuksen jälkeen.")
+                                    NumberField("Uusi PIN-koodi", state.pinInput, viewModel::editPin, input, state.canEdit,
+                                        password = true, isError = state.pinError != null)
+                                    state.pinError?.let { StatusText(it, error = true) }
+                                    SettingsButton("Tallenna PIN-koodi", state.canEdit && state.pendingWrites == 0) {
+                                        input.dismiss()
+                                        viewModel.savePin()
+                                    }
+                                }
+                                if (state.selectedProtection == EditProtectionType.NONE) {
+                                    Text("Ilman suojausta lapsi voi avata muokkaustilan.")
+                                }
+                            }
+                            SectionCard {
+                                SectionHeading("Puhelimen navigointipainikkeet")
+                                SettingSwitch("Piilota puhelimen alareunan navigaatiopainikkeet",
+                                    settings.hideSystemNavigationBar, state.canEdit) { value ->
+                                    viewModel.changeSettings { it.copy(hideSystemNavigationBar = value) }
+                                }
+                                Text("Piilottaa Androidin paluu-, koti- ja yleiskatsauspainikkeet vahinkopainallusten estämiseksi. " +
+                                    "Painikkeet saa näkyviin pyyhkäisemällä alareunasta ylöspäin.")
+                            }
+                            SectionCard {
+                                SectionHeading("Näytön pitäminen päällä")
+                                Text("Lepotilan esto pitää näytön päällä vähintään valitun ajan. Jos puhelimen oma näytön aikakatkaisu on pidempi, puhelimen asetus on voimassa pidempään.")
+                                SettingsButton("Avaa puhelimen näyttöasetukset", state.canEdit) {
+                                    input.dismiss()
+                                    openDeviceSettings(context, Settings.ACTION_DISPLAY_SETTINGS,
+                                        "Laitteen näyttöasetuksia tai asetuksia ei voitu avata.", viewModel::reportExternalError)
+                                }
+                                Text("Valitse avautuvasta valikosta Näytön aikakatkaisu.",
+                                    Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall)
+                                SettingChoices("Pidä näyttö päällä", settings.keepScreenOnMode,
+                                    listOf(KeepScreenOnMode.OFF to "Pois",
+                                        KeepScreenOnMode.ALWAYS to "Aina päällä",
+                                        KeepScreenOnMode.DURATION to "Aikajakso",
+                                        KeepScreenOnMode.UNTIL_TIME to "Kellonaikaan asti"), state.canEdit) { value ->
+                                    viewModel.changeSettings { it.copy(keepScreenOnMode = value) }
+                                }
+                                if (settings.keepScreenOnMode == KeepScreenOnMode.DURATION) {
+                                    Text("Näyttö pysyy päällä valitun ajan viimeisestä kosketuksesta.")
+                                    var minutes by rememberSaveable(settings.keepScreenOnMinutes) {
+                                        mutableStateOf(settings.keepScreenOnMinutes.toString())
+                                    }
+                                    NumberField("Aika minuutteina (1–1440)", minutes, { minutes = it }, input, state.canEdit,
+                                        isError = state.timeError != null, saved = state.savedTimeField == SavedTimeField.DURATION)
+                                    if (state.savedTimeField == SavedTimeField.DURATION) StatusText("Tallennettu")
+                                    SettingsButton("Tallenna aika", state.canEdit && state.pendingWrites == 0) {
+                                        input.dismiss()
+                                        viewModel.saveDuration(minutes)
+                                    }
+                                }
+                                if (settings.keepScreenOnMode == KeepScreenOnMode.UNTIL_TIME) {
+                                    var hour by rememberSaveable(settings.keepScreenOnUntilHour) {
+                                        mutableStateOf(settings.keepScreenOnUntilHour.toString())
+                                    }
+                                    var minute by rememberSaveable(settings.keepScreenOnUntilMinute) {
+                                        mutableStateOf(settings.keepScreenOnUntilMinute.toString())
+                                    }
+                                    NumberField("Tunnit (0–23)", hour, { hour = it }, input, state.canEdit,
+                                        isError = state.timeError != null, saved = state.savedTimeField == SavedTimeField.UNTIL_TIME)
+                                    NumberField("Minuutit (0–59)", minute, { minute = it }, input, state.canEdit,
+                                        isError = state.timeError != null, saved = state.savedTimeField == SavedTimeField.UNTIL_TIME)
+                                    if (state.savedTimeField == SavedTimeField.UNTIL_TIME) StatusText("Tallennettu")
+                                    SettingsButton("Tallenna kellonaika", state.canEdit && state.pendingWrites == 0) {
+                                        input.dismiss()
+                                        viewModel.saveUntilTime(hour, minute)
+                                    }
+                                }
+                                state.timeError?.let { StatusText(it, error = true) }
+                            }
+                        }
+                        4 -> {
+                            SectionCard {
+                                SectionHeading("Varmuuskopiointi")
+                                Text("Varmuuskopio sisältää kansiot, kuvakortit, kuvat, äänitteet ja asetukset. " +
+                                    "Valitse tallennuspaikaksi esimerkiksi laitteen muisti tai Google Drive.")
+                                Text("Varmuuskopio sisältää kuvat, äänitteet ja asetukset, myös PIN-koodin. " +
+                                    "Tiedostoa ei salata. Säilytä se turvallisessa paikassa.")
+                                SettingsButton("Tallenna varmuuskopio (ZIP)", state.canEdit) {
+                                    input.dismiss()
+                                    try {
+                                        createBackup.launch("kuvakommunikaatio-${LocalDate.now()}.zip")
+                                    } catch (_: ActivityNotFoundException) {
+                                        viewModel.reportExternalError("Tiedoston tallennusvalitsinta ei löydy tältä laitteelta.")
+                                    } catch (_: SecurityException) {
+                                        viewModel.reportExternalError("Tiedoston tallennusvalitsinta ei voi avata.")
+                                    }
+                                }
+                                SettingsButton("Palauta varmuuskopio (ZIP)", state.canEdit) {
+                                    input.dismiss()
+                                    try {
+                                        openBackup.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+                                    } catch (_: ActivityNotFoundException) {
+                                        viewModel.reportExternalError("Tiedoston valitsinta ei löydy tältä laitteelta.")
+                                    } catch (_: SecurityException) {
+                                        viewModel.reportExternalError("Tiedoston valitsinta ei voi avata.")
+                                    }
+                                }
+                            }
+                            SectionCard {
+                                SettingsButton("Pikaohje", !state.isBusy) {
+                                    input.dismiss()
+                                    showQuickGuide = true
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -436,7 +496,6 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
 
 @Composable
 private fun SectionHeading(title: String) {
-    HorizontalDivider()
     Text(title, style = MaterialTheme.typography.titleLarge,
         modifier = Modifier.fillMaxWidth().semantics { heading() })
 }

@@ -8,12 +8,14 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.Ap
 
 val AacNavigationRailWidth = 120.dp
 
-/** Both modes use the same columns, spacing, scroll direction and tile proportions. */
-class AacGridLayout(settings: AppSettings, val landscape: Boolean, availableWidth: Dp) {
-    val columns = (if (landscape) settings.landscapeColumns else settings.portraitColumns)
+/** Pystyvieritys molemmissa tiloissa. Vähennä sarakkeita ennen kuin osuma-alue alittaa 48 dp. */
+class AacGridLayout(settings: AppSettings, landscape: Boolean, availableWidth: Dp) {
+    val columns = (if (landscape) settings.landscapeGridColumns else settings.portraitColumns)
         .coerceAtMost(((availableWidth.value - 8) / 56).toInt().coerceAtLeast(1))
-    val tileWidth = ((availableWidth - 16.dp) / columns - 8.dp).coerceAtLeast(48.dp)
+    val tileWidth = ((availableWidth - 8.dp) / columns - 8.dp).coerceAtLeast(48.dp)
+    // Työkalupalkit lyhentävät vieritysikkunaa, eivät sen sisällä olevia kortteja.
+    val tileHeight = if (landscape) tileWidth.coerceAtLeast(96.dp)
+        else (tileWidth / .72f).coerceAtLeast(144.dp)
 
-    fun tileModifier(): Modifier = if (landscape) Modifier.width(tileWidth).fillMaxHeight()
-        else Modifier.fillMaxWidth().heightIn(min = 144.dp).aspectRatio(.72f)
+    fun tileModifier(): Modifier = Modifier.fillMaxWidth().height(tileHeight)
 }

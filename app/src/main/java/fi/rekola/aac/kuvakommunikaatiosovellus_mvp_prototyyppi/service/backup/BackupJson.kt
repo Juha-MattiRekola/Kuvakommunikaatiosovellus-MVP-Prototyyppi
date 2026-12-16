@@ -201,6 +201,7 @@ internal object BackupJson {
             scanIncludeNavigation = if (has("scanIncludeNavigation")) bool("scanIncludeNavigation") else true,
             scanShowManualControls = if (has("scanShowManualControls")) bool("scanShowManualControls") else true,
         ).also {
+            // ZIP v1 hyväksyy edelleen 2 ja 8. Näkymä käyttää rajattua landscapeGridColumns-arvoa.
             require(it.portraitColumns in 1..5 && it.landscapeColumns in 2..8 &&
                 it.minPressDurationMs in 0..1500 && it.doubleTapBlockMs in 0..4000 &&
                 it.globalSpeechRate in 0.5f..2f && it.globalSpeechPitch in 0.5f..2f &&

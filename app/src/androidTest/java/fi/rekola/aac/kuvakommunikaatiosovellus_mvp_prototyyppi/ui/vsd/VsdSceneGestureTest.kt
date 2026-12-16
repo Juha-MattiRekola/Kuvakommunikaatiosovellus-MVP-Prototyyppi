@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.VsdHotspotEntity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.*
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.vision.VsdSuggestion
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.AacActivation
 import org.junit.Assert.*
 import org.junit.Rule
@@ -27,6 +28,27 @@ class VsdSceneGestureTest {
     private val adjusted = mutableListOf<VsdHotspotCoords>()
     private val points = mutableListOf<VsdPoint>()
     private var selections = 0
+    private var suggestions by mutableStateOf(emptyList<VsdSuggestion>())
+    private val accepted = mutableListOf<VsdSuggestion>()
+
+    @Test fun zoomedSuggestionTakesPriorityButDrawingDoesNotAcceptIt() {
+        val candidate = VsdSuggestion(1, "Kasvi", VsdHotspotCoords.Rectangle(.55f, .4f, .1f, .2f))
+        suggestions = listOf(candidate)
+        zoom = VsdZoomTransform(2f)
+        showScene()
+        scene().performTouchInput { click(Offset(width * .7f, height * .5f)) }
+        compose.runOnIdle {
+            assertEquals(listOf(candidate), accepted)
+            assertEquals(0, selections)
+            tool = "FREEFORM"
+        }
+        compose.mainClock.advanceTimeByFrame()
+        scene().performTouchInput { click(Offset(width * .7f, height * .5f)) }
+        compose.runOnIdle {
+            assertEquals(1, accepted.size)
+            assertEquals(1, points.size)
+        }
+    }
 
     @Test(timeout = 60_000) fun pinchCancelsEverySingleFingerEditingPhaseUntilAllFingersLift() {
         showScene()
@@ -133,6 +155,7 @@ class VsdSceneGestureTest {
                         id = 1, folderId = 1, label = "Alue", coordsJson = "[0.3,0.3,0.4,0.4]",
                     )), Modifier.size(300.dp).testTag("scene"),
                         editing = true, drawTool = tool, adjustId = adjusting,
+                        suggestions = suggestions, onSuggestion = { accepted += it },
                         zoom = zoom, onZoom = { zoom = it },
                         onDraw = { drawn += it }, onFreePoint = { points += it },
                         onAdjust = { _, coords -> adjusted += coords },

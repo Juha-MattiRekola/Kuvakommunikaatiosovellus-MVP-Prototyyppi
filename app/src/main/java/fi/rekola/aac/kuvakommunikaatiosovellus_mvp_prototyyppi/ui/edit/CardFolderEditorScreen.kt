@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -49,6 +50,12 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
+private val editorTabs = listOf("Kuva ja nimi", "Ääni ja kieli", "Ulkoasu")
+
+/**
+ * Kortin ja kansion kaikki välilehdet muokkaavat samaa [ContentDraft]-luonnosta.
+ * Vain Takaisin tallentaa koko erän. Peruuta hylkää myös muiden välilehtien muutokset.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CardFolderEditorScreen(
@@ -61,6 +68,8 @@ fun CardFolderEditorScreen(
     val draft = state.draft ?: return
     val context = LocalContext.current
     val input = rememberEditorInput()
+    var section by rememberSaveable { mutableIntStateOf(0) }
+    // Nauhoituksen ja kuvavalitsinten elinkaari kuuluu editorille, ei yksittäiselle välilehdelle.
     val lifecycle = LocalLifecycleOwner.current
     val recording by recorder.state.collectAsStateWithLifecycle()
     val playback by audio.state.collectAsStateWithLifecycle()
@@ -179,153 +188,182 @@ fun CardFolderEditorScreen(
         return
     }
     Column(Modifier.fillMaxSize().imePadding().then(input.outsideTouchModifier())) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp),
+        SectionTabs(editorTabs, section) {
+            input.dismiss()
+            section = it
+        }
+        val scroll = key(section) { rememberScrollState() }
+        Column(Modifier.weight(1f).verticalScroll(scroll).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(if (draft.folder != null) "Muokkaa kansiota" else "Muokkaa kuvakorttia",
                 style = MaterialTheme.typography.titleLarge)
             if (state.drafts.size > 1) Text("Kuvakortti ${state.draftIndex + 1} / ${state.drafts.size}")
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (state.drafts.size > 1) IconButton({ input.dismiss(); vm.moveDraft(-1) }, Modifier.size(56.dp),
-                    enabled = state.draftIndex > 0 && !blocked) { Icon(Icons.Default.ChevronLeft, "Edellinen kuvakortti") }
-                DraftPreview(draft, vm, Modifier.weight(1f).height(240.dp), !blocked)
-                if (state.drafts.size > 1) IconButton({ input.dismiss(); vm.moveDraft(1) }, Modifier.size(56.dp),
-                    enabled = state.draftIndex < state.drafts.lastIndex && !blocked) { Icon(Icons.Default.ChevronRight, "Seuraava kuvakortti") }
-            }
-            draft.selectedImage?.let {
-                RotateImageButton(it.imagePath, !blocked, vm, storage, vm::rotateSelectedImage)
-            }
             state.errorMessage?.let {
                 Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
             }
-            OutlinedTextField(draft.label, { vm.updateDraft { d -> d.withLabel(it) } },
-                Modifier.fillMaxWidth().then(input.fieldModifier()), singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = input.keyboardActions,
-                enabled = !blocked, label = { Text("Tekstivastine") }, supportingText = { Text("Kirjoita kortin tai kansion nimi.") })
-            if (suggestions.isNotEmpty()) {
-                Text("Ehdotetut kuvat", style = MaterialTheme.typography.titleSmall)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    itemsIndexed(suggestions, key = { _, image -> image.imagePath }) { _, image ->
-                        Surface(
-                            onClick = {
-                                input.dismiss()
-                                vm.updateDraft { it.copy(images = emptyList(), selectedImageIndex = 0) }
-                                vm.addImages(listOf(image.imagePath), newlyCreated = false)
-                            },
-                            enabled = !blocked, modifier = Modifier.size(64.dp)
-                                .semantics { contentDescription = "Valitse kuva: ${image.label}" },
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface),
-                        ) {
-                            AacImage(listOf(fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvaresurssiEntity(
-                                cardId = 0, imagePath = image.imagePath)), Modifier.padding(4.dp))
+            when (section) {
+                0 -> {
+                    SectionCard {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            if (state.drafts.size > 1) IconButton({ input.dismiss(); vm.moveDraft(-1) }, Modifier.size(56.dp),
+                                enabled = state.draftIndex > 0 && !blocked) { Icon(Icons.Default.ChevronLeft, "Edellinen kuvakortti") }
+                            DraftPreview(draft, vm, Modifier.weight(1f).height(152.dp), !blocked)
+                            if (state.drafts.size > 1) IconButton({ input.dismiss(); vm.moveDraft(1) }, Modifier.size(56.dp),
+                                enabled = state.draftIndex < state.drafts.lastIndex && !blocked) { Icon(Icons.Default.ChevronRight, "Seuraava kuvakortti") }
+                        }
+                        draft.selectedImage?.let {
+                            RotateImageButton(it.imagePath, !blocked, vm, storage, vm::rotateSelectedImage)
+                        }
+                        OutlinedTextField(draft.label, { vm.updateDraft { d -> d.withLabel(it) } },
+                            Modifier.fillMaxWidth().then(input.fieldModifier()), singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = input.keyboardActions,
+                            enabled = !blocked, label = { Text("Tekstivastine") }, supportingText = { Text("Kirjoita kortin tai kansion nimi.") })
+                        if (suggestions.isNotEmpty()) {
+                            Text("Ehdotetut kuvat", style = MaterialTheme.typography.titleSmall)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                itemsIndexed(suggestions, key = { _, image -> image.imagePath }) { _, image ->
+                                    Surface(
+                                        onClick = {
+                                            input.dismiss()
+                                            vm.updateDraft { it.copy(images = emptyList(), selectedImageIndex = 0) }
+                                            vm.addImages(listOf(image.imagePath), newlyCreated = false)
+                                        },
+                                        enabled = !blocked, modifier = Modifier.size(64.dp)
+                                            .semantics { contentDescription = "Valitse kuva: ${image.label}" },
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface),
+                                    ) {
+                                        AacImage(listOf(fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvaresurssiEntity(
+                                            cardId = 0, imagePath = image.imagePath)), Modifier.padding(4.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    SectionCard {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            EditButton("Symbolikirjasto", Icons.Default.Category, !blocked, Modifier.fillMaxWidth()) { symbols = true }
+                            EditButton("Kirjastosi", Icons.Default.Collections, !blocked, Modifier.fillMaxWidth()) { library = true }
+                            EditButton("Galleria", Icons.Default.PhotoLibrary, !blocked, Modifier.fillMaxWidth()) {
+                                gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }
+                            EditButton("Kamera", Icons.Default.CameraAlt, !blocked, Modifier.fillMaxWidth()) { camera = true }
+                            EditButton("Kohdista kuva", Icons.Default.Crop, draft.images.isNotEmpty() && !blocked, Modifier.fillMaxWidth()) {
+                                crop = true
+                            }
+                        }
+                        if (draft.images.isNotEmpty()) {
+                            ImageSelector(draft, !blocked, vm::selectImage)
+                            EditButton("Poista kuva", Icons.Default.Delete, !blocked, Modifier.fillMaxWidth()) {
+                                vm.removeSelectedImage()
+                            }
+                            ImageControls(draft, vm, !blocked)
                         }
                     }
                 }
-            }
-            draft.card?.let { card ->
-                OutlinedTextField(card.speechText.orEmpty(),
-                    { vm.updateDraft { d -> d.copy(card = card.copy(speechText = it.ifBlank { null })) } },
-                    Modifier.fillMaxWidth().then(input.fieldModifier()), enabled = !blocked,
-                    singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = input.keyboardActions, label = { Text("Erillinen puheteksti (valinnainen)") })
-            }
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                EditButton("Symbolikirjasto", Icons.Default.Category, !blocked, Modifier.fillMaxWidth()) { symbols = true }
-                EditButton("Kirjastosi", Icons.Default.Collections, !blocked, Modifier.fillMaxWidth()) { library = true }
-                EditButton("Galleria", Icons.Default.PhotoLibrary, !blocked, Modifier.fillMaxWidth()) {
-                    gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }
-                EditButton("Kamera", Icons.Default.CameraAlt, !blocked, Modifier.fillMaxWidth()) { camera = true }
-                EditButton("Kohdista kuva", Icons.Default.Crop, draft.images.isNotEmpty() && !blocked, Modifier.fillMaxWidth()) {
-                    crop = true
-                }
-            }
-            if (draft.images.isNotEmpty()) {
-                ImageSelector(draft, !blocked, vm::selectImage)
-                EditButton("Poista kuva", Icons.Default.Delete, !blocked, Modifier.fillMaxWidth()) {
-                    vm.removeSelectedImage()
-                }
-                ImageControls(draft, vm, !blocked)
-            }
-            ColorPalette("Taustaväri", draft.bgColor, !blocked, choose = vm::setBackground)
-            val borderColor = draft.card?.borderColor ?: draft.folder?.textColor
-            if (borderColor != null) ColorPalette("Reunaväri", borderColor, !blocked, border = true, choose = vm::setBorder)
-            draft.card?.let { card ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Kiinnitä ydinsanoihin")
-                        if (!state.canToggleCore) Text(
-                            fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.CoreWordPolicy.LIMIT_MESSAGE)
+                1 -> {
+                    SectionCard {
+                        Text("Äänivastine", style = MaterialTheme.typography.titleLarge)
+                        Text(if (draft.audioPath == null) "Suomenkielinen puhesynteesi" else "Oma äänite")
+                        draft.card?.let { card ->
+                            OutlinedTextField(card.speechText.orEmpty(),
+                                { vm.updateDraft { d -> d.copy(card = card.copy(speechText = it.ifBlank { null })) } },
+                                Modifier.fillMaxWidth().then(input.fieldModifier()), enabled = !blocked,
+                                singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = input.keyboardActions, label = { Text("Erillinen puheteksti (valinnainen)") })
+                        }
+                        (recording.errorMessage ?: playback.errorMessage)?.let {
+                            Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                        }
+                        if (recording.isRecording) Text("Nauhoitetaan: ${timestamp(recording.durationMs)}")
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            EditButton("Esikuuntele", Icons.Default.PlayArrow, !blocked, Modifier.fillMaxWidth(), ::preview)
+                            if (!recording.isRecording) RecordingButton(false, !blocked, Modifier.fillMaxWidth()) {
+                                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+                                    startRecording() else microphone.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                            if (draft.audioPath != null) EditButton("Poista äänite", Icons.Default.Delete, !blocked, Modifier.fillMaxWidth()) {
+                                vm.mediaAction("Äänitteen poistaminen epäonnistui.") {
+                                    audio.stop()
+                                    vm.updateDraft { it.withAudio(null, duration = 0) }
+                                }
+                            }
+                        }
+                        if (draft.audioPath != null && draft.audioDurationMs > 0) {
+                            val duration = draft.audioDurationMs.coerceAtMost(Int.MAX_VALUE.toLong()).toFloat()
+                            val start = draft.audioStartMs.toFloat().coerceIn(0f, (duration - 1f).coerceAtLeast(0f))
+                            val end = (if (draft.audioEndMs == 0) duration else draft.audioEndMs.toFloat()).coerceIn(start + 1f, duration)
+                            Text("Äänitteen rajaus: ${timestamp(start.toLong())} – ${timestamp(end.toLong())}",
+                                Modifier.padding(horizontal = 24.dp))
+                            RangeSlider(start..end, { range ->
+                                val first = range.start.roundToInt().coerceAtMost(duration.toInt() - 1)
+                                val last = range.endInclusive.roundToInt().coerceAtLeast(first + 1)
+                                vm.updateDraft { it.withAudio(it.audioPath, first, last) }
+                            }, Modifier.fillMaxWidth().padding(horizontal = 24.dp).systemGestureExclusion()
+                                .heightIn(min = 64.dp).semantics { contentDescription = "Äänitteen alku- ja loppukohta" },
+                                enabled = !blocked, valueRange = 0f..duration)
+                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                EditButton("Alku aiemmaksi", Icons.Default.ChevronLeft, !blocked, Modifier.fillMaxWidth()) {
+                                    vm.updateDraft { it.withAudio(it.audioPath, (it.audioStartMs - 100).coerceAtLeast(0), it.audioEndMs) }
+                                }
+                                EditButton("Alku myöhemmäksi", Icons.Default.ChevronRight, !blocked, Modifier.fillMaxWidth()) {
+                                    vm.updateDraft { it.withAudio(it.audioPath, (start.toInt() + 100).coerceAtMost(end.toInt() - 1), end.toInt()) }
+                                }
+                                EditButton("Loppu aiemmaksi", Icons.Default.ChevronLeft, !blocked, Modifier.fillMaxWidth()) {
+                                    vm.updateDraft { it.withAudio(it.audioPath, start.toInt(), (end.toInt() - 100).coerceAtLeast(start.toInt() + 1)) }
+                                }
+                                EditButton("Loppu myöhemmäksi", Icons.Default.ChevronRight, !blocked, Modifier.fillMaxWidth()) {
+                                    vm.updateDraft { it.withAudio(it.audioPath, start.toInt(), (end.toInt() + 100).coerceAtMost(duration.toInt())) }
+                                }
+                            }
+                        }
                     }
-                    Switch(card.isCoreWord, { value -> vm.updateDraft { d -> d.copy(card = card.copy(isCoreWord = value)) } },
-                        Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .semantics { contentDescription = "Kiinnitä ydinsanoihin" },
-                        enabled = !blocked && state.canToggleCore)
-                }
-                ValueSlider("Äänenvoimakkuus", card.audioVolume, 0f..1f, !blocked) { value ->
-                    vm.updateDraft { d -> d.copy(card = card.copy(audioVolume = value)) }
-                }
-                ValueSlider("Puhenopeus", card.speechRate, .5f..2f, !blocked) { value ->
-                    vm.updateDraft { d -> d.copy(card = card.copy(speechRate = value)) }
-                }
-                ValueSlider("Sävelkorkeus", card.speechPitch, .5f..2f, !blocked) { value ->
-                    vm.updateDraft { d -> d.copy(card = card.copy(speechPitch = value)) }
-                }
-                key(state.draftIndex) {
-                    WordFormFields(
-                        raw = card.wordForms, label = card.label, enabled = !blocked, input = input,
-                        onSyllables = { vm.setSyllables(it) }, onInflections = { vm.setInflections(it) },
-                        suggestSyllables = { vm.suggestSyllables() },
-                        suggestInflections = { vm.suggestInflections() },
-                        clear = { vm.clearWordForms() },
-                    )
-                }
-            }
-            HorizontalDivider()
-            Text("Äänivastine", style = MaterialTheme.typography.titleLarge)
-            Text(if (draft.audioPath == null) "Suomenkielinen puhesynteesi" else "Oma äänite")
-            (recording.errorMessage ?: playback.errorMessage)?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            }
-            if (recording.isRecording) Text("Nauhoitetaan: ${timestamp(recording.durationMs)}")
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                EditButton("Esikuuntele", Icons.Default.PlayArrow, !blocked, Modifier.fillMaxWidth(), ::preview)
-                if (!recording.isRecording) RecordingButton(false, !blocked, Modifier.fillMaxWidth()) {
-                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
-                        startRecording() else microphone.launch(Manifest.permission.RECORD_AUDIO)
-                }
-                if (draft.audioPath != null) EditButton("Poista äänite", Icons.Default.Delete, !blocked, Modifier.fillMaxWidth()) {
-                    vm.mediaAction("Äänitteen poistaminen epäonnistui.") {
-                        audio.stop()
-                        vm.updateDraft { it.withAudio(null, duration = 0) }
+                    draft.card?.let { card ->
+                        SectionCard {
+                            key(state.draftIndex) {
+                                WordFormFields(
+                                    raw = card.wordForms, label = card.label, enabled = !blocked, input = input,
+                                    onSyllables = { vm.setSyllables(it) }, onInflections = { vm.setInflections(it) },
+                                    suggestSyllables = { vm.suggestSyllables() },
+                                    suggestInflections = { vm.suggestInflections() },
+                                    clear = { vm.clearWordForms() },
+                                )
+                            }
+                        }
                     }
                 }
-            }
-            if (draft.audioPath != null && draft.audioDurationMs > 0) {
-                val duration = draft.audioDurationMs.coerceAtMost(Int.MAX_VALUE.toLong()).toFloat()
-                val start = draft.audioStartMs.toFloat().coerceIn(0f, (duration - 1f).coerceAtLeast(0f))
-                val end = (if (draft.audioEndMs == 0) duration else draft.audioEndMs.toFloat()).coerceIn(start + 1f, duration)
-                Text("Äänitteen rajaus: ${timestamp(start.toLong())} – ${timestamp(end.toLong())}",
-                    Modifier.padding(horizontal = 24.dp))
-                RangeSlider(start..end, { range ->
-                    val first = range.start.roundToInt().coerceAtMost(duration.toInt() - 1)
-                    val last = range.endInclusive.roundToInt().coerceAtLeast(first + 1)
-                    vm.updateDraft { it.withAudio(it.audioPath, first, last) }
-                }, Modifier.fillMaxWidth().padding(horizontal = 24.dp).systemGestureExclusion()
-                    .heightIn(min = 64.dp).semantics { contentDescription = "Äänitteen alku- ja loppukohta" },
-                    enabled = !blocked, valueRange = 0f..duration)
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    EditButton("Alku aiemmaksi", Icons.Default.ChevronLeft, !blocked, Modifier.fillMaxWidth()) {
-                        vm.updateDraft { it.withAudio(it.audioPath, (it.audioStartMs - 100).coerceAtLeast(0), it.audioEndMs) }
+                2 -> {
+                    SectionCard {
+                        ColorPalette("Taustaväri", draft.bgColor, !blocked, choose = vm::setBackground)
+                        val borderColor = draft.card?.borderColor ?: draft.folder?.textColor
+                        if (borderColor != null) ColorPalette("Reunaväri", borderColor, !blocked, border = true, choose = vm::setBorder)
+                        HorizontalDivider()
+                        draft.card?.let { card ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Kiinnitä ydinsanoihin")
+                                    if (!state.canToggleCore) Text(
+                                        fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.CoreWordPolicy.LIMIT_MESSAGE)
+                                }
+                                Switch(card.isCoreWord, { value -> vm.updateDraft { d -> d.copy(card = card.copy(isCoreWord = value)) } },
+                                    Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .semantics { contentDescription = "Kiinnitä ydinsanoihin" },
+                                    enabled = !blocked && state.canToggleCore)
+                            }
+                        }
                     }
-                    EditButton("Alku myöhemmäksi", Icons.Default.ChevronRight, !blocked, Modifier.fillMaxWidth()) {
-                        vm.updateDraft { it.withAudio(it.audioPath, (start.toInt() + 100).coerceAtMost(end.toInt() - 1), end.toInt()) }
-                    }
-                    EditButton("Loppu aiemmaksi", Icons.Default.ChevronLeft, !blocked, Modifier.fillMaxWidth()) {
-                        vm.updateDraft { it.withAudio(it.audioPath, start.toInt(), (end.toInt() - 100).coerceAtLeast(start.toInt() + 1)) }
-                    }
-                    EditButton("Loppu myöhemmäksi", Icons.Default.ChevronRight, !blocked, Modifier.fillMaxWidth()) {
-                        vm.updateDraft { it.withAudio(it.audioPath, start.toInt(), (end.toInt() + 100).coerceAtMost(duration.toInt())) }
+                    draft.card?.let { card ->
+                        SectionCard {
+                            ValueSlider("Äänenvoimakkuus", card.audioVolume, 0f..1f, !blocked) { value ->
+                                vm.updateDraft { d -> d.copy(card = card.copy(audioVolume = value)) }
+                            }
+                            ValueSlider("Puhenopeus", card.speechRate, .5f..2f, !blocked) { value ->
+                                vm.updateDraft { d -> d.copy(card = card.copy(speechRate = value)) }
+                            }
+                            ValueSlider("Sävelkorkeus", card.speechPitch, .5f..2f, !blocked) { value ->
+                                vm.updateDraft { d -> d.copy(card = card.copy(speechPitch = value)) }
+                            }
+                        }
                     }
                 }
             }

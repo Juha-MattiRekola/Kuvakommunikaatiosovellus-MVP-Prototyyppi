@@ -75,7 +75,7 @@ fun AacNavHost(viewModel: UsageViewModel, editViewModel: EditViewModel, containe
             if (editState.sessionUnlocked) {
                 if (editState.draft?.folder?.pageType == "VSD") VsdEditorScreen(
                     editState, editViewModel, container.mediaStorageManager,
-                    container.audioFeedbackService, container.voiceRecorderService,
+                    container.audioFeedbackService, container.voiceRecorderService, container.vsdObjectDetector,
                 ) else if (editState.draft != null) CardFolderEditorScreen(
                     editState, editViewModel, container.mediaStorageManager,
                     container.audioFeedbackService, container.voiceRecorderService,

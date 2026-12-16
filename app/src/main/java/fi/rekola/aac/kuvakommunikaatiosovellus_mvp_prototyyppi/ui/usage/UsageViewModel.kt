@@ -42,6 +42,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
+/**
+ * Yhdistää paikallisen sanaston, viestin ja palautteen käyttötilan tilavirraksi.
+ * Skannaus käyttää sisältötunnisteita, joten rivin vaihtuminen näytön kääntyessä ei muuta valintaa.
+ */
 class UsageViewModel(
     private val repository: UsageRepository,
     private val audio: AudioFeedback,

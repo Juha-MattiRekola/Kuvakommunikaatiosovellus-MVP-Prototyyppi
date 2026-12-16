@@ -14,6 +14,7 @@ object FinnishSyllabifier {
     private val word = Regex("\\p{L}+")
     private val openingDiphthongs = setOf("ie", "uo", "yö")
 
+    /** Säilyttää sanarajat, jotta puhe voi pitää sanojen välissä pidemmän tauon kuin tavujen välissä. */
     fun syllabify(text: String, forms: WordForms = WordForms()): List<List<String>> {
         if (forms.syllables.isNotBlank()) {
             return forms.syllables.trim().split(Regex("\\s+")).mapNotNull { explicit ->

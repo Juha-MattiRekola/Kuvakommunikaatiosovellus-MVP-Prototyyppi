@@ -25,6 +25,7 @@ object TtsSyllablePronunciationSanitizer {
             "oyj eaa jaa ekr jkr tmi"
         ).split(" ").toSet()
 
+    /** Muunna vasta ennen puhekutsua: muunnetun tavun pituus ei kelpaa näytön merkkirajaksi. */
     fun sanitize(syllable: String): String {
         val letters = syllable.lowercase(finnish).filter(Char::isLetter)
         if (letters in safeWords) return letters

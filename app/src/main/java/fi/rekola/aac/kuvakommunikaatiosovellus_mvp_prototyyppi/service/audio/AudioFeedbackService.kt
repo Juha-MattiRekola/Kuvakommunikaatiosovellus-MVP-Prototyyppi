@@ -60,6 +60,7 @@ data class AudioFeedbackState(
     val sequenceId: Long? = null,
 )
 
+/** Erottaa valinnan laitekohtaisesta toistosta. Puheen käynnistymistä ei voi päätellä napautuksen ajasta. */
 interface AudioFeedback {
     val state: StateFlow<AudioFeedbackState>
 

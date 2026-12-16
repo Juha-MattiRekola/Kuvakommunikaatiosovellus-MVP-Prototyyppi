@@ -18,6 +18,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
+/** Testaa asetusten välilehtiä ja pysyvää tallennusta aidon muokkausistunnon kautta. */
 class SettingsScreenTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     private val usage get() = ViewModelProvider(compose.activity)[UsageViewModel::class.java]
@@ -36,7 +37,8 @@ class SettingsScreenTest {
         compose.onNodeWithText("Siirrytäänkö muokkaustilaan?").assertIsDisplayed()
         compose.onNodeWithText("Avaa", substring = false).performClick()
         compose.onNodeWithText("Muokkaustila", substring = false).assertIsDisplayed()
-        compose.onNodeWithText("Asetukset", substring = false).performClick()
+        compose.onNodeWithContentDescription("Asetukset").performClick()
+        compose.onNodeWithText("Ulkoasu").assertIsSelected().assertHeightIsAtLeast(48.dp)
         compose.onNodeWithText("Näkymä ja asettelu").assertIsDisplayed()
     }
 
@@ -68,17 +70,21 @@ class SettingsScreenTest {
             .assertHeightIsAtLeast(48.dp)
             .performSemanticsAction(SemanticsActions.SetProgress) { it(5f) }
         compose.waitUntil(10_000) { usage.uiState.value.settings.portraitColumns == 5 }
+        compose.onNodeWithContentDescription("Sarakkeita rivillä (vaakataso)").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(7f) }
+        compose.waitUntil(10_000) { usage.uiState.value.settings.landscapeColumns == 7 }
         assertEquals(300L, usage.uiState.value.settings.doubleTapBlockMs)
         compose.onNodeWithText("Yläreuna", substring = false).performScrollTo()
             .assertHeightIsAtLeast(48.dp).performClick()
         compose.waitUntil(10_000) { usage.uiState.value.settings.navBarPosition == NavBarPosition.TOP }
         backToEditor()
         assertTrue(edit.uiState.value.sessionUnlocked)
-        compose.onNodeWithText("Asetukset", substring = false).performClick()
+        compose.onNodeWithContentDescription("Asetukset").performClick()
         compose.onNodeWithText("Näytä viestipalkki").performScrollTo().assertIsOff()
     }
 
     @Test fun pinNeedsExplicitValidSaveAndDoneAndOutsideTouchDismissInput() {
+        selectTab("Lukitus ja näyttö")
         compose.onNodeWithText("PIN-koodi", substring = false).performScrollTo().performClick()
         val pin = compose.onNodeWithText("Uusi PIN-koodi", substring = false)
         pin.performScrollTo().performClick()
@@ -106,6 +112,7 @@ class SettingsScreenTest {
     }
 
     @Test fun durationAndClockRejectInvalidNumbersAndBackupDisclosesUnencryptedPin() {
+        selectTab("Lukitus ja näyttö")
         compose.onNodeWithText("Lepotilan esto pitää näytön päällä vähintään valitun ajan. " +
             "Jos puhelimen oma näytön aikakatkaisu on pidempi, puhelimen asetus on voimassa pidempään.")
             .performScrollTo().assertIsDisplayed()
@@ -118,6 +125,10 @@ class SettingsScreenTest {
         compose.onNodeWithText("Anna aika väliltä 1–1440 minuuttia.").assertExists()
         assertEquals(30, usage.uiState.value.settings.keepScreenOnMinutes)
         replaceNumber(duration, "15")
+        selectTab("Ulkoasu")
+        duration.assertDoesNotExist()
+        selectTab("Lukitus ja näyttö")
+        duration.assertTextContains("15")
         compose.onNodeWithText("Tallenna aika", substring = false).performScrollTo().performClick()
         compose.waitUntil(10_000) { usage.uiState.value.settings.keepScreenOnMinutes == 15 }
         compose.onNodeWithText("Kellonaikaan asti", substring = false).performScrollTo().performClick()
@@ -134,6 +145,7 @@ class SettingsScreenTest {
             usage.uiState.value.settings.keepScreenOnUntilHour == 23 &&
                 usage.uiState.value.settings.keepScreenOnUntilMinute == 59
         }
+        selectTab("Varmuuskopio ja ohje")
         compose.onNodeWithText("Varmuuskopio sisältää kuvat, äänitteet ja asetukset, myös PIN-koodin. " +
             "Tiedostoa ei salata. Säilytä se turvallisessa paikassa.")
             .performScrollTo().assertIsDisplayed()
@@ -144,12 +156,14 @@ class SettingsScreenTest {
     }
 
     @Test fun vibrationSettingsButtonHasExactFinnishLabelAndLargeTarget() {
+        selectTab("Kosketus ja skannaus")
         compose.onNodeWithText("Avaa laitteen värinäasetukset").performScrollTo()
             .assertIsDisplayed().assertHeightIsAtLeast(52.dp)
         compose.onNodeWithText("Takaisin", substring = false).assertIsDisplayed()
     }
 
     @Test fun quickGuideKeepsCloseVisibleWhileContentScrolls() {
+        selectTab("Varmuuskopio ja ohje")
         compose.onNodeWithText("Pikaohje", substring = false).performScrollTo().performClick()
         compose.onNodeWithText("Symbon pikaohje").assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
@@ -162,6 +176,7 @@ class SettingsScreenTest {
     }
 
     @Test fun practiceLimitSwitchPersistsAndResetIsAccessible() {
+        selectTab("Ääni ja kieli")
         compose.onNodeWithText("Tavuta vain kolme ensimmäistä kertaa").performScrollTo()
             .assertIsOff().assertHeightIsAtLeast(48.dp).performClick()
         compose.waitUntil(10_000) { usage.uiState.value.settings.syllableLimitFirstThree }
@@ -169,6 +184,12 @@ class SettingsScreenTest {
             .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
         compose.onNodeWithText("Tavutuksen harjoittelukerrat nollattiin.").assertExists()
         assertTrue(usage.uiState.value.settings.syllableLimitFirstThree)
+    }
+
+    private fun selectTab(label: String) {
+        compose.onNodeWithText(label).performScrollTo().assertHeightIsAtLeast(48.dp)
+            .performClick().assertIsSelected()
+        compose.onNodeWithText("Takaisin").assertIsDisplayed()
     }
 
     private fun backToEditor() {

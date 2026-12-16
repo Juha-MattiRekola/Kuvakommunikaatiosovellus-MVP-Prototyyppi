@@ -5,7 +5,7 @@ import java.util.Locale
 
 data class NamedImage(val label: String, val imagePath: String)
 
-/** Offline suggestions use image identifiers, never Android or Compose image objects. */
+/** Hakee paikallisista nimistä ja avainsanoista. Pelkät kuvatunnisteet riittävät myös ilman kuvan purkua. */
 object SymbolSuggestionEngine {
     private data class Symbol(val image: NamedImage, val keywords: List<String>)
 

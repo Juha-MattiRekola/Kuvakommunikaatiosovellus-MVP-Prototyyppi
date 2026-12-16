@@ -28,6 +28,7 @@ class ScanController(private val scope: CoroutineScope, private val activate: (S
     private var intervalMs = 2000L
     private var ticker: Job? = null
 
+    /** Säilytä kohde tunnisteella: pelkkä uudelleenpiirto ei saa katkaista kytkimen käyttäjän valinta-aikaa. */
     fun configure(scene: Any, targets: List<String>, enabled: Boolean, method: ScanMethod, intervalMs: Long) {
         require(intervalMs > 0) { "Skannausvälin on oltava positiivinen." }
         require(targets.distinct().size == targets.size) { "Skannauskohteiden tunnisteiden on oltava yksilölliset." }

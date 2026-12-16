@@ -7,6 +7,7 @@ enum class EditProtectionType { NONE, PIN, MATH, SWIPE }
 enum class KeepScreenOnMode { OFF, ALWAYS, DURATION, UNTIL_TIME }
 enum class ScanMethod { AUTOMATIC, MANUAL }
 
+/** Käyttötilan yhteiset valinnat. Tallennetut arvot eivät riipu hetkellisestä ikkunakoosta. */
 data class AppSettings(
     val portraitColumns: Int = 3,
     val landscapeColumns: Int = 5,
@@ -39,6 +40,9 @@ data class AppSettings(
     val smartSentenceFormatting: Boolean = false,
     val hideSystemNavigationBar: Boolean = true,
 ) {
+    // Vanhojen ZIP- ja DataStore-tietojen ääriarvoja ei kirjoiteta yli muiden asetusten muuttuessa.
+    val landscapeGridColumns: Int get() = landscapeColumns.coerceIn(3, 7)
+
     init {
         require(portraitColumns > 0 && landscapeColumns > 0) { "Sarakkeita on oltava vähintään yksi." }
         require(minPressDurationMs >= 0 && doubleTapBlockMs >= 0 && scanIntervalMs > 0) {

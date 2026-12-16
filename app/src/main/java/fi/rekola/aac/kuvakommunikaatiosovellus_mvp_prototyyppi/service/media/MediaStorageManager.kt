@@ -149,18 +149,20 @@ class MediaStorageManager(filesDir: File, private val imageReader: (File) -> Boo
         }
     }
 
-    private fun decodeUpright(file: File): Bitmap? {
+    /** Sama EXIF-oikaisu kierrolle ja tunnistukselle. Kutsuja vapauttaa oman kuvakopionsa. */
+    internal fun decodeUpright(file: File, maxSide: Int = MAX_ROTATE_SIDE): Bitmap? {
+        require(maxSide > 0)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             return ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 val longest = maxOf(info.size.width, info.size.height)
-                if (longest > MAX_ROTATE_SIDE) decoder.setTargetSampleSize((longest + MAX_ROTATE_SIDE - 1) / MAX_ROTATE_SIDE)
+                if (longest > maxSide) decoder.setTargetSampleSize((longest - 1) / maxSide + 1)
             }
         }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
         var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > MAX_ROTATE_SIDE) sample *= 2
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxSide) sample *= 2
         val matrix = Matrix()
         // API 26:n EXIF-lukija ei tue kaikkia BitmapFactoryn kuvamuotoja. Tuettujen JPEG-kuvien virheet välitetään.
         val orientation = if (file.extension.lowercase() in setOf("jpg", "jpeg")) {

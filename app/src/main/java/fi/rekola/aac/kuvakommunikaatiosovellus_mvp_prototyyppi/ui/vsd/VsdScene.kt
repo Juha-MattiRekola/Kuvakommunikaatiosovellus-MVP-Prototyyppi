@@ -17,6 +17,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -38,7 +39,9 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.sym
 import kotlinx.coroutines.withContext
 import kotlin.math.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.HoldGesturePolicy
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.vision.VsdSuggestion
 
+/** Kuva, alueet ja ehdotukset käyttävät samaa Fit- ja zoom-muunnosta myös osumatestissä. */
 @Composable
 internal fun VsdScene(
     path: String?,
@@ -57,6 +60,8 @@ internal fun VsdScene(
     zoom: VsdZoomTransform = VsdZoomTransform(),
     onZoom: (VsdZoomTransform) -> Unit = {},
     editorEnabled: Boolean = true,
+    suggestions: List<VsdSuggestion> = emptyList(),
+    onSuggestion: (VsdSuggestion) -> Unit = {},
 ) {
     val context = LocalContext.current
     val storage = remember(context) { MediaStorageManager(context) }
@@ -92,6 +97,7 @@ internal fun VsdScene(
     val currentAdjust by rememberUpdatedState(onAdjust)
     val currentZoom by rememberUpdatedState(viewport)
     val currentOnZoom by rememberUpdatedState(onZoom)
+    val currentSuggestion by rememberUpdatedState(onSuggestion)
     LaunchedEffect(viewport, zoom) {
         if (editing && fitRect != null && viewport != zoom) currentOnZoom(viewport)
     }
@@ -162,7 +168,7 @@ internal fun VsdScene(
                     }
                 }
             }
-            val editor = Modifier.pointerInput(fitRect, drawTool, adjustId, editorEnabled) {
+            val editor = Modifier.pointerInput(fitRect, drawTool, adjustId, editorEnabled, suggestions) {
                 if (!editorEnabled || fitRect == null) return@pointerInput
                 // Zoom ja luonnoksen päivitykset eivät käynnistä meneillään olevaa elettä uudelleen.
                 awaitEachGesture {
@@ -228,7 +234,11 @@ internal fun VsdScene(
                                 drawTool == "FREEFORM" && (lastPosition - down.position).getDistance() <= viewConfiguration.touchSlop ->
                                     startRect.relative(lastPosition.x, lastPosition.y)?.let { currentPoint(it) }
                                 drawTool == null && adjustId == null -> startRect.relative(lastPosition.x, lastPosition.y)?.let { point ->
-                                    currentValid.lastOrNull { (_, coords) ->
+                                    val suggestion = suggestions.lastOrNull {
+                                        VsdGeometry.contains(it.coords, point, startRect.width, startRect.height)
+                                    }
+                                    if (suggestion != null) currentSuggestion(suggestion)
+                                    else currentValid.lastOrNull { (_, coords) ->
                                         VsdGeometry.contains(coords, point, startRect.width, startRect.height)
                                     }?.first?.let { currentActivation(it).accessible() }
                                 }
@@ -271,6 +281,14 @@ internal fun VsdScene(
                     if (editing || row.showOutline || row.id == highlightedId || row.id == pressing)
                         outline(coords, row.id == highlightedId || row.id == pressing || row.id == adjustId)
                 }
+                suggestions.forEach {
+                    val bounds = VsdGeometry.bounds(it.coords, rect)
+                    val origin = Offset(bounds.x, bounds.y)
+                    val extent = Size(bounds.width, bounds.height)
+                    drawRect(Color.Black, origin, extent, style = Stroke(5.dp.toPx()))
+                    drawRect(Color.Yellow, origin, extent, style = Stroke(3.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(9.dp.toPx(), 5.dp.toPx()))))
+                }
                 displayed.firstOrNull { it.first.id == adjustId }?.let { (_, coords) ->
                     adjustHandles(coords, rect).forEach {
                         drawCircle(Color.Black, 13.dp.toPx(), it)
@@ -288,6 +306,13 @@ internal fun VsdScene(
                 }
             }
             val density = LocalDensity.current
+            suggestions.forEach { suggestion ->
+                val bounds = VsdGeometry.bounds(suggestion.coords, rect)
+                // Pelkkä tunniste ei kaappaa nipistystä. Vastaava painike on kuvan alla.
+                Text("${suggestion.number}", Modifier.absoluteOffset {
+                    IntOffset(bounds.x.roundToInt(), bounds.y.roundToInt())
+                }.background(Color.Yellow).padding(3.dp).clearAndSetSemantics {}, color = Color.Black)
+            }
             valid.forEachIndexed { index, (row, coords) ->
                 val bounds = VsdGeometry.bounds(coords, rect)
                 val width = with(density) { bounds.width.toDp().coerceAtLeast(48.dp) }

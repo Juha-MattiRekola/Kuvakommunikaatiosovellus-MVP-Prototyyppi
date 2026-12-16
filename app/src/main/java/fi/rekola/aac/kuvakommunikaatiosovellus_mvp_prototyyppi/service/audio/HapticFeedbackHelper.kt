@@ -10,6 +10,7 @@ import android.os.VibratorManager
 import android.util.Log
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.AppSettings
 
+/** Tuntopalaute täydentää puhetta ja kuvaa. Värinän puuttuminen ei saa estää viestin kokoamista. */
 class HapticFeedbackHelper(context: Context) {
     private val appContext = context.applicationContext
     private val vibrator: Vibrator? by lazy {

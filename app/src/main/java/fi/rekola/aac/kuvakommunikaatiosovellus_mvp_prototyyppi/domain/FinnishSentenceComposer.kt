@@ -3,7 +3,10 @@ package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.FinnishInflectionSuggester.NominalCase
 import java.util.Locale
 
-/** Conservative, offline rules for short AAC phrases. Unrecognised words are not inflected. */
+/**
+ * Muotoilee lyhyen kuvaviestin paikallisesti. Käyttäjän valitsemaa muotoa tai tuntematonta
+ * sanaa ei taivuteta. Osien merkkirajat lasketaan lopputekstistä puhekorostusta varten.
+ */
 object FinnishSentenceComposer {
     enum class Punctuation(val symbol: Char, val endsSentence: Boolean, val label: String) {
         COMMA(',', false, "Pilkku"),
@@ -63,6 +66,7 @@ object FinnishSentenceComposer {
             text.append(label)
             if (label.isNotEmpty()) sentenceStart = endsSentence
             if (endsSentence) question = false
+            // Edellisen lauseen verbi ei saa määrätä seuraavan sanan sijamuotoa.
             if (label.isNotEmpty()) previousWord = if (label.last() in ".?!,") ""
                 else inflected.lowercase(Locale.ROOT)
             Part(label, start, text.length)

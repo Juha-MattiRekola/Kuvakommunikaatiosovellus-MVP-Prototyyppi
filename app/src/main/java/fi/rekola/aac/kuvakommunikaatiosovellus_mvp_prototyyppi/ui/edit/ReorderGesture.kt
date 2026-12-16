@@ -8,7 +8,11 @@ import androidx.compose.ui.input.pointer.*
 
 internal data class ReorderHit(val id: Long, val folder: Boolean, val bounds: Rect, val handle: Boolean)
 
-/** Before the short hold, motion belongs entirely to the grid's normal scroll gesture. */
+/**
+ * Kahvasta raahaus alkaa heti. Muulla korttipinnalla liike ennen 180 ms:n
+ * pitoa jätetään ruudukon vieritykselle. Toinen sormi tai keskeytys peruu
+ * raahauksen, jotta tahaton kosketus ei muuta tallennettua järjestystä.
+ */
 internal suspend fun PointerInputScope.detectReordering(
     hitTest: (Offset) -> ReorderHit?,
     start: (ReorderHit, Offset) -> Unit,

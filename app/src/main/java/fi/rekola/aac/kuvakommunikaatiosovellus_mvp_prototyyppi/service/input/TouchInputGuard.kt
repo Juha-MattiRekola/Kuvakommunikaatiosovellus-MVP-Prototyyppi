@@ -21,7 +21,8 @@ data class InputPolicy(
 }
 
 /**
- * Jaa yksi vartija kaikkien korttien ja alueiden kesken. Kello on monotoninen.
+ * Yhteinen vartija estää tahattomat kaksoisvalinnat myös sormen siirtyessä kortista toiseen.
+ * Pitoaika suodattaa hipaisut, estoaika toistot. Monotoniseen kelloon ei vaikuta kellonajan vaihto.
  * Hyväksytyn onHold- tai onRelease-kutsun jälkeen kutsu finishActivation (try/finally).
  * onHold säilyttää kosketuslukon nostoon tai peruutukseen asti.
  * Peruuntunut ele vapautetaan cancelPress-kutsulla. Asetukset lukitaan painalluksen alussa.

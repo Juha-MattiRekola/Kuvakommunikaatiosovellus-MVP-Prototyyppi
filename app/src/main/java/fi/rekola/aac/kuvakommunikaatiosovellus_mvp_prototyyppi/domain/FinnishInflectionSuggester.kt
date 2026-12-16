@@ -3,7 +3,7 @@ package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain
 import java.text.Normalizer
 import java.util.Locale
 
-/** A small, editable vocabulary aid, not a general Finnish morphology analyser. */
+/** Rajatun perussanaston paikallinen taivutusapu. Ehdotukset eivät korvaa käsin annettuja muotoja. */
 object FinnishInflectionSuggester {
     private val pronouns = mapOf(
         "minä" to "minun minua minulle minulla minusta",
@@ -17,7 +17,7 @@ object FinnishInflectionSuggester {
         "se" to "sen sitä sille sillä siitä siihen",
     )
 
-    // Six present forms, first-person imperfect, and present passive.
+    // Kuusi preesensin persoonamuotoa, yksikön ensimmäisen persoonan imperfekti ja preesensin passiivi.
     private val verbs = mapOf(
         "olla" to "olen olet on olemme olette ovat olin ollaan",
         "haluta" to "haluan haluat haluaa haluamme haluatte haluavat halusin halutaan",
@@ -84,7 +84,7 @@ object FinnishInflectionSuggester {
     private val perfectAuxiliaries = listOf("olen", "olet", "on", "olemme", "olette", "ovat")
     private val pluperfectAuxiliaries = listOf("olin", "olit", "oli", "olimme", "olitte", "olivat")
 
-    // Genitive, partitive and illative provide the stems that cannot be inferred safely.
+    // Genetiivi, partitiivi ja illatiivi antavat vartalot, joita perusmuodosta ei voi päätellä varmasti.
     private val nominals = mapOf(
         "vesi" to "veden vettä veteen",
         "leipä" to "leivän leipää leipään",
@@ -183,7 +183,7 @@ object FinnishInflectionSuggester {
         "voima" to "voiman voimaa voimaan",
     )
 
-    // Verbs whose third-person imperfect uses a different stem from the first person.
+    // Näillä verbeillä imperfektin kolmannen persoonan vartalo poikkeaa ensimmäisestä.
     private val strongPast = mapOf(
         "nukkua" to "nukkui", "leikkiä" to "leikki", "lukea" to "luki",
         "ottaa" to "otti", "antaa" to "antoi", "auttaa" to "auttoi",

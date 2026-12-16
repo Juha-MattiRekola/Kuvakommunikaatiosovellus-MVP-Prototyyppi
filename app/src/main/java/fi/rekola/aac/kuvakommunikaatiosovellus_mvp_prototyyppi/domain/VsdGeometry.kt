@@ -91,6 +91,11 @@ sealed interface VsdHotspotCoords {
     }
 }
 
+/**
+ * Yhteinen geometria piirtämiselle, osumatestille ja kuvarajauksille. Tallennetut pisteet
+ * ovat suhteessa itse kuvaan, eivät sitä ympäröiviin tyhjiin reunoihin. Zoomaus ja panorointi
+ * kuuluvat vain näkymään, joten laitekoon vaihto ei siirrä aktiivisuusalueita.
+ */
 object VsdGeometry {
     const val INITIAL_RECT_WIDTH = .32f
     const val INITIAL_RECT_HEIGHT = .28f

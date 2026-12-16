@@ -78,7 +78,7 @@ internal data class SyllableUtterance(
 
 private val spokenWord = Regex("[\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N}]*(?:[-’'][\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N}]*)*")
 
-/** UTF-16 offsets into the one utterance. Estimates are used only until a valid engine range arrives. */
+/** Yhden lausuman UTF-16-merkkirajat. Ensimmäinen kelvollinen ajoitustieto syrjäyttää aika-arvion. */
 internal suspend fun playUnifiedSpeech(
     text: String,
     speechRate: Float,
@@ -95,7 +95,7 @@ internal suspend fun playUnifiedSpeech(
                 if (!started && !finished && isActive && lastEngineStart == -1) {
                     started = true
                     fallback = launch {
-                        // Give engines that send word timings a chance before estimating.
+                        // Odota hetki sanan alkua, ettei arvioitu korostus ehdi todellisen puheen edelle.
                         delay(180)
                         for (word in spokenWord.findAll(text)) {
                             onRange(word.range.first, word.range.last + 1)

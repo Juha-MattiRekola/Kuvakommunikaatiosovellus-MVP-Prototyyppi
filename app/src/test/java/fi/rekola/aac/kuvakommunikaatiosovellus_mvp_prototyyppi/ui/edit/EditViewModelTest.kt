@@ -9,6 +9,9 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.input.TouchInputGuard
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdHotspotCoords
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdGeometry
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.vision.VsdObjectDetector
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.vision.VsdSuggestion
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.ContentOrdering
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.FinnishInflectionSuggester
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordForms
@@ -49,6 +52,33 @@ class EditViewModelTest {
     }
     @After fun tearDown() { store.clear(); Dispatchers.resetMain() }
     private fun start() { vm.startSession(2); }
+
+    @Test fun `eri välilehtien muutokset säilyvät samassa luonnoksessa ja tallentuvat yhdessä`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.editCards(listOf(10)); runCurrent()
+        val original = repository.observeCard(10).first()!!.card
+        val yellow = 0xFFFFF3CD.toInt()
+
+        // Välilehden vaihto ei avaa uutta editoria eikä tallenna osittaista luonnosta.
+        vm.updateDraft { it.withLabel("Omena") }
+        vm.setSyllables("o-me-na")
+        vm.setBackground(yellow)
+        vm.setInflections("omenan, omenaa")
+        runCurrent()
+        val draft = vm.uiState.value.drafts.single().card!!
+        assertEquals("Omena", draft.label)
+        assertEquals(yellow, draft.bgColor)
+        val forms = WordFormsParser.parse(draft.wordForms)
+        assertEquals("o-me-na", forms.syllables)
+        assertEquals(listOf("omenan", "omenaa"), forms.inflections)
+        assertEquals(original, repository.observeCard(10).first()!!.card)
+
+        vm.saveEditor(); runCurrent()
+        val saved = repository.observeCard(10).first()!!.card
+        assertEquals(draft.label, saved.label)
+        assertEquals(draft.bgColor, saved.bgColor)
+        assertEquals(forms, WordFormsParser.parse(saved.wordForms))
+    }
 
     @Test fun `move picker navigates to root and shares undo with deletion`() = runTest(dispatcher) {
         start(); runCurrent()
@@ -157,6 +187,23 @@ class EditViewModelTest {
         vm.updateDraft { it.withLabel("Koti") }; runCurrent(); advanceTimeBy(400); runCurrent()
         vm.saveEditor(); runCurrent()
         assertEquals(expected, WordFormsParser.parse(repository.cards.value.last().card.wordForms))
+    }
+
+    @Test fun `hyväksytty kuvatunnistuksen ehdotus säilyttää nimen ja sijainnin luonnoksessa`() = runTest(dispatcher) {
+        start(); runCurrent()
+        val path = "images/puutarha.jpg"
+        vm.newVsdPage()
+        vm.setVsdBackground(path)
+        val coords = VsdHotspotCoords.Rectangle(.1f, .2f, .3f, .4f)
+        val detector = VsdObjectDetector { listOf(VsdSuggestion(1, "Kasvi", coords)) }
+        val suggestion = detector.detect(path).single()
+        assertTrue(vm.uiState.value.drafts.single().hotspots.isEmpty())
+
+        val id = vm.addHotspot(suggestion.coords, suggestion.label)
+        val hotspot = vm.uiState.value.drafts.single().hotspots.single()
+        assertEquals(id, hotspot.id)
+        assertEquals("Kasvi", hotspot.label)
+        assertEquals(coords, VsdGeometry.decode(hotspot.shapeType, hotspot.coordsJson))
     }
 
     @Test fun `typing and saving new hotspot labels never suggests forms without pressing the button`() = runTest(dispatcher) {

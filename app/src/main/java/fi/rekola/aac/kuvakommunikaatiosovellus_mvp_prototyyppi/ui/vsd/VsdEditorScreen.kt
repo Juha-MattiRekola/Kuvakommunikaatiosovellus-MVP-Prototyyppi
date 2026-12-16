@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -39,15 +40,24 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.audio.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.media.MediaStorageManager
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.AacActivation
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.FolderTile
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.SectionCard
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.SectionTabs
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.vision.VsdObjectDetector
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.vision.VsdSuggestion
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.model.FolderWithImages
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.edit.*
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 
+/**
+ * Molemmat välilehdet käyttävät samaa muokkauserää. Vain hyväksytyt alueet siirtyvät
+ * luonnokseen; kuvan vaihto tai kääntö mitätöi edellisen kuvan tunnistustulokset.
+ */
 @Composable
 fun VsdEditorScreen(
     state: EditUiState, vm: EditViewModel, storage: MediaStorageManager,
-    audio: AudioFeedback, recorder: VoiceRecorderService,
+    audio: AudioFeedback, recorder: VoiceRecorderService, detector: VsdObjectDetector,
 ) {
     val draft = state.draft ?: return
     val folder = draft.folder ?: return
@@ -73,6 +83,32 @@ fun VsdEditorScreen(
     val adjusting = draft.hotspots.firstOrNull { it.id == adjustingId && !it.isDeleted }
     val active = draft.hotspots.filterNot { it.isDeleted }.sortedWith(compareBy({ it.scanIndex }, { it.id }))
     val blocked = state.busy || recording.isRecording
+    var tab by rememberSaveable(folder.id) { mutableIntStateOf(0) }
+    val sceneScroll = rememberScrollState()
+    val settingsScroll = rememberScrollState()
+    val path = folder.vsdBgPath
+    var detecting by remember(path) { mutableStateOf(false) }
+    var suggestions by remember(path) { mutableStateOf(emptyList<VsdSuggestion>()) }
+    var notice by remember(path) { mutableStateOf<String?>(null) }
+    val canSuggest = tool == null && adjusting == null && !blocked
+    fun accept(candidate: VsdSuggestion) {
+        if (!canSuggest || candidate !in suggestions || adjustingId != null) return
+        adjustingId = vm.addHotspot(candidate.coords, candidate.label)
+        suggestions = suggestions - candidate
+    }
+    LaunchedEffect(path, detecting) {
+        if (!detecting || path == null) return@LaunchedEffect
+        try {
+            suggestions = detector.detect(path)
+            if (suggestions.isEmpty()) notice = "Kuvasta ei löytynyt selkeitä kohteita. Voit piirtää alueen itse."
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            notice = "Kohteiden tunnistus epäonnistui. Yritä uudelleen tai piirrä alue itse."
+        } finally {
+            detecting = false
+        }
+    }
 
     suspend fun finishRecording() {
         if (recorder.state.value.isRecording) {
@@ -158,17 +194,24 @@ fun VsdEditorScreen(
     BoxWithConstraints(Modifier.fillMaxSize().imePadding().then(input.outsideTouchModifier())) {
         val sceneHeight = (maxHeight * .5f).coerceIn(200.dp, 440.dp)
         Column(Modifier.fillMaxSize()) {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Tilannekuvasivu (VSD)", style = MaterialTheme.typography.titleLarge)
+            SectionTabs(listOf("Kuva ja alueet", "Sivun asetukset"), tab) {
+                input.dismiss()
+                tab = it
+            }
+            Column(Modifier.fillMaxWidth().weight(1f)
+                .verticalScroll(if (tab == 0) sceneScroll else settingsScroll).padding(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 state.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+                if (tab == 1) {
+                SectionCard {
+                Text("Tilannekuvasivu (VSD)", style = MaterialTheme.typography.titleLarge)
                 OutlinedTextField(folder.title, { value -> vm.updateDraft { it.withLabel(value) } },
                     Modifier.fillMaxWidth().then(input.fieldModifier()), enabled = !blocked, singleLine = true,
                     label = { Text("Sivun otsikko") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = input.keyboardActions)
-                Text("Valitse taustakuva. Valitse sitten muoto ja piirrä alue kuvan päälle. " +
-                    "Voit lisätä valmiin alueen myös ilman raahaamista.")
+                HorizontalDivider()
+                Text("Taustakuva", style = MaterialTheme.typography.titleMedium)
                 EditButton("Taustakuva galleriasta", Icons.Default.PhotoLibrary, !blocked, Modifier.fillMaxWidth()) {
                     gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }
@@ -177,6 +220,8 @@ fun VsdEditorScreen(
                 EditButton("Taustakuva symbolikirjastosta", Icons.Default.Category, !blocked, Modifier.fillMaxWidth()) {
                     cover = false; symbols = true
                 }
+                }
+                SectionCard {
                 EditButton("Valitse kansikuvake kansiolistaan", Icons.Default.Folder, !blocked, Modifier.fillMaxWidth()) {
                     cover = true; symbols = true
                 }
@@ -184,12 +229,21 @@ fun VsdEditorScreen(
                     FolderTile(FolderWithImages(folder, draft.images), AacActivation({ false }, {}, {}, {}),
                         0, Modifier.width(176.dp).height(160.dp))
                 }
+                HorizontalDivider()
                 ColorPalette("Taustaväri kansiolistassa", folder.bgColor, !blocked, choose = vm::setBackground)
+                HorizontalDivider()
                 ColorPalette("Reunaväri kansiolistassa", folder.textColor, !blocked, border = true, choose = vm::setBorder)
+                HorizontalDivider()
+                EditButton("Lisää sivulle kuvakortteja tai alikansioita", Icons.Default.ViewModule, !blocked,
+                    Modifier.fillMaxWidth()) { save(hybrid = true) }
+                }
+                } else {
+                SectionCard {
                 if (folder.vsdBgPath != null) {
                     VsdScene(folder.vsdBgPath, active, Modifier.fillMaxWidth().height(sceneHeight),
                         editing = true, highlightedId = selectedId, drawTool = tool.takeUnless { blocked },
                         zoom = zoom, onZoom = { zoom = it }, editorEnabled = !blocked,
+                        suggestions = if (canSuggest) suggestions else emptyList(), onSuggestion = ::accept,
                         freePoints = points, onFreePoint = {
                             if (points.size < 4096) points = points + it else vm.showError("Alueessa on jo enimmäismäärä pisteitä.")
                         }, onDraw = { coords -> adjustingId = vm.addHotspot(coords); tool = null },
@@ -213,6 +267,30 @@ fun VsdEditorScreen(
                                 Text("Valmis – sulje alue")
                             }
                         }
+                    }
+                    if (canSuggest) {
+                        HorizontalDivider()
+                        if (folder.vsdBgPath.startsWith("icon:")) {
+                            Text("Kohteita voi tunnistaa valokuvasta. Voit piirtää alueita myös symboliin.")
+                        } else if (detecting) {
+                            Text("Etsitään kohteita…", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                        } else if (suggestions.isEmpty()) {
+                            EditButton("Tunnista kohteet", Icons.Default.AutoAwesome, true, Modifier.fillMaxWidth()) {
+                                notice = null
+                                detecting = true
+                            }
+                            notice?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+                        } else {
+                            Text("Napauta kehystä tai valitse kohde luettelosta.")
+                            suggestions.forEach { candidate ->
+                                EditButton("Lisää ${candidate.number}: ${candidate.label}", Icons.Default.Add,
+                                    true, Modifier.fillMaxWidth()) { accept(candidate) }
+                            }
+                            EditButton("Piilota ehdotukset", Icons.Default.VisibilityOff, true,
+                                Modifier.fillMaxWidth()) { suggestions = emptyList() }
+                        }
+                        HorizontalDivider()
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton({ zoom = zoom.copy(scale = (zoom.scale - .25f).coerceAtLeast(1f)) },
@@ -258,6 +336,8 @@ fun VsdEditorScreen(
                             Icon(Icons.Default.Check, null); Text("Valmis – vahvista alue")
                         }
                     }
+                    HorizontalDivider()
+                    Text("Piirrä alue tai lisää valmis muoto ilman raahaamista.")
                     listOf("RECTANGLE" to "Suorakulmio", "CIRCLE" to "Ympyrä", "FREEFORM" to "Vapaa alue").forEach { (shape, label) ->
                         EditButton(if (tool == shape) "Valittu: $label" else label,
                             Icons.Default.Gesture, !blocked && adjusting == null, Modifier.fillMaxWidth().semantics { this.selected = tool == shape }) {
@@ -280,7 +360,14 @@ fun VsdEditorScreen(
                             tool = null; points = emptyList()
                         }
                     }
+                } else {
+                    Text("Valitse ensin tilannekuvan tausta sivun asetuksista.")
+                    EditButton("Valitse taustakuva", Icons.Default.PhotoLibrary, !blocked,
+                        Modifier.fillMaxWidth()) { tab = 1 }
                 }
+                }
+                SectionCard {
+                Text("Aktiivisuuskentät", style = MaterialTheme.typography.titleMedium)
                 EditButton("Kumoa alueen poisto (${draft.hotspotUndo.size})", Icons.AutoMirrored.Filled.Undo,
                     draft.hotspotUndo.isNotEmpty() && !blocked, Modifier.fillMaxWidth(), vm::undoHotspotDeletion)
                 active.forEachIndexed { index, row ->
@@ -288,8 +375,8 @@ fun VsdEditorScreen(
                         selectedId = row.id; adjustingId = null; tool = null; points = emptyList()
                     }
                 }
-                EditButton("Lisää sivulle kuvakortteja tai alikansioita", Icons.Default.ViewModule, !blocked,
-                    Modifier.fillMaxWidth()) { save(hybrid = true) }
+                }
+                }
             }
             Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button({
