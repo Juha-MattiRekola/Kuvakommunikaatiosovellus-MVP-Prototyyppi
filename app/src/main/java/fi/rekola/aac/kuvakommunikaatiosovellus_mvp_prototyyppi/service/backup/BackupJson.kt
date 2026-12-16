@@ -146,6 +146,8 @@ internal object BackupJson {
         "portraitColumns" to s.portraitColumns, "landscapeColumns" to s.landscapeColumns,
         "shortenLongTileLabels" to s.shortenLongTileLabels,
         "showMessageBar" to s.showMessageBar, "showMessageBarArrows" to s.showMessageBarArrows,
+        "smartSentenceFormatting" to s.smartSentenceFormatting,
+        "hideSystemNavigationBar" to s.hideSystemNavigationBar,
         "navBarPosition" to s.navBarPosition.name, "showGridScrollArrows" to s.showGridScrollArrows,
         "minPressDurationMs" to s.minPressDurationMs, "doubleTapBlockMs" to s.doubleTapBlockMs,
         "enlargeSpeed" to s.enlargeSpeed.name, "hapticFeedbackEnabled" to s.hapticFeedbackEnabled,
@@ -174,10 +176,15 @@ internal object BackupJson {
     }
 
     fun decodeSettings(text: String): AppSettings = parseObject(text).run {
+        val defaults = AppSettings()
         AppSettings(
             portraitColumns = int("portraitColumns"), landscapeColumns = int("landscapeColumns"),
             shortenLongTileLabels = if (has("shortenLongTileLabels")) bool("shortenLongTileLabels") else false,
             showMessageBar = bool("showMessageBar"), showMessageBarArrows = bool("showMessageBarArrows"),
+            smartSentenceFormatting = if (has("smartSentenceFormatting")) bool("smartSentenceFormatting")
+                else defaults.smartSentenceFormatting,
+            hideSystemNavigationBar = if (has("hideSystemNavigationBar")) bool("hideSystemNavigationBar")
+                else defaults.hideSystemNavigationBar,
             navBarPosition = enumValueOf(string("navBarPosition")), showGridScrollArrows = bool("showGridScrollArrows"),
             minPressDurationMs = long("minPressDurationMs"), doubleTapBlockMs = long("doubleTapBlockMs"),
             enlargeSpeed = enumValueOf(string("enlargeSpeed")), hapticFeedbackEnabled = bool("hapticFeedbackEnabled"),

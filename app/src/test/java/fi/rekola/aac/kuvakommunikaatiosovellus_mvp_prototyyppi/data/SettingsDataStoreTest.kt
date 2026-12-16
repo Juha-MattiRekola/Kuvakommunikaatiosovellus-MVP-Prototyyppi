@@ -42,6 +42,7 @@ class SettingsDataStoreTest {
             portraitColumns = 4, landscapeColumns = 6,
             shortenLongTileLabels = true,
             showMessageBar = false, showMessageBarArrows = true,
+            smartSentenceFormatting = true, hideSystemNavigationBar = false,
             navBarPosition = NavBarPosition.LEFT, showGridScrollArrows = true,
             minPressDurationMs = 500, doubleTapBlockMs = 600,
             enlargeSpeed = EnlargeSpeed.SLOW, hapticFeedbackEnabled = false,
@@ -65,13 +66,15 @@ class SettingsDataStoreTest {
     }
 
     @Test
-    fun legacyPreferencesWithoutLabelShorteningDefaultToFalse() = runTest {
+    fun legacyPreferencesWithoutNewKeysUseDefaults() = runTest {
         val file = File(temporaryFolder.root, "legacy.preferences_pb")
         val preferences = PreferenceDataStoreFactory.create(scope = backgroundScope) { file }
         preferences.edit { it[intPreferencesKey("portrait_columns")] = 4 }
         val settings = SettingsDataStore(preferences).settings.first()
         assertEquals(4, settings.portraitColumns)
         assertFalse(settings.shortenLongTileLabels)
+        assertFalse(settings.smartSentenceFormatting)
+        assertTrue(settings.hideSystemNavigationBar)
     }
 
     @Test

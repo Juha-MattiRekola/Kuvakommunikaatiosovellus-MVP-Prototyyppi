@@ -33,6 +33,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.FinnishSentenceComposer.Punctuation
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.AacImage
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.components.scanHighlight
 import kotlinx.coroutines.launch
@@ -83,7 +84,9 @@ internal fun MessageBar(state: UsageUiState, viewModel: UsageViewModel, onReques
         else if (landscape) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium
     val measurer = rememberTextMeasurer()
     val labelWidth = with(density) { (itemWidth - 8.dp).roundToPx() }
-    val labels = state.messageItems.map { it.card.card.label }
+    val labels = state.formattedMessage?.parts?.map { it.text } ?: state.messageItems.map { it.card.card.label }
+    val canPunctuate = state.settings.smartSentenceFormatting && state.messageItems.isNotEmpty() && !presentation
+    val inlinePunctuation = canPunctuate && state.settings.scanModeEnabled
     val labelHeight = remember(labels, labelStyle, labelWidth, measurer) {
         labels.maxOfOrNull {
             measurer.measure(it, labelStyle, constraints = Constraints(maxWidth = labelWidth)).size.height
@@ -98,7 +101,7 @@ internal fun MessageBar(state: UsageUiState, viewModel: UsageViewModel, onReques
         scope.launch {
             val step = if (state.isMessageFlipped) -direction else direction
             scroll.animateScrollToItem((scroll.firstVisibleItemIndex + step)
-                .coerceIn(0, state.messageBarCards.lastIndex.coerceAtLeast(0)))
+                .coerceIn(0, labels.lastIndex.coerceAtLeast(0)))
         }
     }
     LaunchedEffect(state.messageBarCards.size, presentation) {
@@ -116,9 +119,11 @@ internal fun MessageBar(state: UsageUiState, viewModel: UsageViewModel, onReques
         val gap = with(density) { 4.dp.toPx() }
         val target = index * (width + gap) - (scroll.layoutInfo.viewportSize.width - width) / 2f
         val current = scroll.firstVisibleItemIndex * (width + gap) + scroll.firstVisibleItemScrollOffset
-        scroll.animateScrollBy(target - current, tween(650, easing = FastOutSlowInEasing))
+        scroll.animateScrollBy(target - current,
+            tween(if (state.settings.smartSentenceFormatting) 180 else 650, easing = FastOutSlowInEasing))
     }
     Surface(tonalElevation = 2.dp, modifier = Modifier.animateContentSize(tween(350))) {
+      Column {
         Row(Modifier.fillMaxWidth().heightIn(min = 84.dp).padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (state.settings.showMessageBarArrows && !presentation) AacIconButton(
@@ -133,7 +138,7 @@ internal fun MessageBar(state: UsageUiState, viewModel: UsageViewModel, onReques
                     }
                     .semantics(mergeDescendants = true) {
                         contentDescription = if (state.messageBarCards.isEmpty()) "Viestipalkki on tyhjä"
-                        else "Toista lause: ${state.messageBarCards.joinToString(" ") { it.card.label }}"
+                        else "Toista lause: ${state.formattedMessage?.text ?: labels.joinToString(" ")}"
                     },
                 contentAlignment = Alignment.CenterStart,
             ) {
@@ -160,7 +165,7 @@ internal fun MessageBar(state: UsageUiState, viewModel: UsageViewModel, onReques
                                     val imageModifier = Modifier.size(availableImageSize)
                                     if (item.thumbnail != null) VsdMessageThumbnail(item.thumbnail, imageModifier)
                                     else AacImage(card.images, imageModifier, symbolPadding = 1.dp)
-                                    Text(card.card.label, Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                                    Text(labels[index], Modifier.weight(1f).verticalScroll(rememberScrollState()),
                                         textAlign = TextAlign.Center, softWrap = true, style = labelStyle)
                                 }
                             }
@@ -174,7 +179,10 @@ internal fun MessageBar(state: UsageUiState, viewModel: UsageViewModel, onReques
             ) { scrollByCard(1) }
             val removeLast: @Composable () -> Unit = {
                 Box(Modifier.scanHighlight(state.scanKey == "removeLast")) {
-                    AacIconButton("Poista viimeinen kuva", Icons.AutoMirrored.Filled.Backspace,
+                    val removeLabel = if (state.settings.smartSentenceFormatting &&
+                        state.messageItems.lastOrNull()?.punctuation?.isNotEmpty() == true
+                    ) "Poista viimeinen välimerkki" else "Poista viimeinen kuva"
+                    AacIconButton(removeLabel, Icons.AutoMirrored.Filled.Backspace,
                         state.messageBarCards.isNotEmpty(), MessageButtonSize, MessageIconSize,
                         viewModel::removeLastMessageCard)
                 }
@@ -201,16 +209,58 @@ internal fun MessageBar(state: UsageUiState, viewModel: UsageViewModel, onReques
                     size = MessageButtonSize, iconSize = 28.dp, onClick = onRequestEdit)
             }
             Spacer(Modifier.width(6.dp))
+            val punctuation: @Composable () -> Unit = {
+                if (canPunctuate && !inlinePunctuation) PunctuationMenu(viewModel::addPunctuation)
+            }
             if (landscape) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    removeLast(); clear(); flip(); lock()
+                    punctuation(); removeLast(); clear(); flip(); lock()
                 }
             } else {
                 // Pystyasennossa painikkeet 2 × 2 -ruudukkona, jotta viestille jää leveyttä.
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { removeLast(); clear() }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { flip(); lock() }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        flip()
+                        if (onRequestEdit == null) punctuation() else lock()
+                    }
                 }
+            }
+        }
+        if (inlinePunctuation) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+            Punctuation.entries.forEach { mark ->
+                TextButton(onClick = { viewModel.addPunctuation(mark) },
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .scanHighlight(state.scanKey == "punctuation:${mark.name}")
+                        .semantics { contentDescription = mark.label }) {
+                    Text(mark.symbol.toString(), modifier = Modifier.clearAndSetSemantics {},
+                        style = MaterialTheme.typography.titleLarge)
+                }
+            }
+        }
+      }
+    }
+}
+
+@Composable
+private fun PunctuationMenu(onSelected: (Punctuation) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { expanded = true },
+            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .semantics { contentDescription = "Lisää välimerkki" }) {
+            Text(".,?!", modifier = Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleMedium)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            Punctuation.entries.forEach { mark ->
+                DropdownMenuItem(
+                    text = { Text("${mark.symbol}  ${mark.label}") },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = {
+                        expanded = false
+                        onSelected(mark)
+                    },
+                )
             }
         }
     }

@@ -120,6 +120,93 @@ class AacRepositoryTest {
     }
 
     @Test
+    fun mixedMovePreservesMediaSubtreesAndSourceOrderAcrossDestinationsAndUndo() = runBlocking {
+        repository.initialize()
+        val source = 2L
+        val destination = 3L
+        val existingFolder = repository.insertFolder(folder(destination, Int.MAX_VALUE))
+        val ordinary = repository.insertFolder(folder(source, 8))
+        val scene = repository.insertFolder(folder(source, -2).copy(pageType = "VSD", vsdBgPath = "images/scene.jpg"))
+        val descendant = repository.insertFolder(folder(ordinary))
+        repository.insertHotspot(hotspot(scene).copy(targetId = descendant))
+        val movingCards = repository.observeFolderCards(source).first().take(2)
+        val movingCardIds = movingCards.map { it.card.id }.reversed().toSet()
+        val destinationCards = repository.observeFolderCards(destination).first()
+        val rootCards = database.kuvakorttiDao().orderedCards(1)
+        val rootFolders = repository.observeChildren(1).first()
+        val before = repository.exportContents()
+
+        val firstMove = repository.moveSelection(source, destination, setOf(ordinary, scene), movingCardIds)
+        val movedFolders = repository.observeChildren(destination).first().map { it.folder }
+        assertEquals(listOf(existingFolder, scene, ordinary), movedFolders.map { it.id })
+        assertEquals(listOf(0, 1, 2), movedFolders.map { it.sortOrder })
+        assertTrue(movedFolders.all { it.parentId == destination })
+        val movedCards = repository.observeFolderCards(destination).first().map { it.card }
+        assertEquals((destinationCards + movingCards).map { it.card.id }, movedCards.map { it.id })
+        assertEquals(movedCards.indices.toList(), movedCards.map { it.sortOrder })
+        assertTrue(movedCards.all { it.folderId == destination })
+        assertTrue(repository.observeChildren(source).first().isEmpty())
+        assertTrue(repository.observeFolderCards(source).first().none { it.card.id in movingCardIds })
+
+        val secondMove = repository.moveSelection(destination, 1, setOf(ordinary, scene), movingCardIds)
+        val foldersAtRoot = repository.observeChildren(1).first().map { it.folder }
+        val cardsAtRoot = database.kuvakorttiDao().orderedCards(1)
+        assertEquals(rootFolders.map { it.folder.id } + listOf(scene, ordinary), foldersAtRoot.map { it.id })
+        assertEquals(foldersAtRoot.indices.toList(), foldersAtRoot.map { it.sortOrder })
+        assertEquals(rootCards.map { it.id } + movingCards.map { it.card.id }, cardsAtRoot.map { it.id })
+        assertEquals(cardsAtRoot.indices.toList(), cardsAtRoot.map { it.sortOrder })
+        assertEquals(1L, repository.observeFolder(scene).first()!!.folder.parentId)
+        assertEquals(1L, repository.observeCard(movingCards.first().card.id).first()!!.card.folderId)
+        assertEquals(ordinary, repository.observeFolder(descendant).first()!!.folder.parentId)
+        val after = repository.exportContents()
+        assertEquals(before.hotspots, after.hotspots)
+        assertEquals(before.images, after.images)
+        assertEquals("images/scene.jpg", repository.observeFolder(scene).first()!!.folder.vsdBgPath)
+
+        repository.undoMove(secondMove)
+        assertEquals(movedFolders, repository.observeChildren(destination).first().map { it.folder })
+        assertEquals(movedCards, repository.observeFolderCards(destination).first().map { it.card })
+        repository.undoMove(firstMove)
+        assertEquals(listOf(scene to -2, ordinary to 8), repository.observeChildren(source).first()
+            .map { it.folder.id to it.folder.sortOrder })
+        assertEquals(movingCards, repository.observeFolderCards(source).first().take(2))
+        assertEquals(before, repository.exportContents())
+    }
+
+    @Test
+    fun invalidMixedMovesAreAtomicAndVsdAcceptsOnlyCards() = runBlocking {
+        repository.initialize()
+        val selected = repository.insertFolder(folder(2))
+        val descendant = repository.insertFolder(folder(selected))
+        val scene = repository.insertFolder(folder(3).copy(pageType = "VSD", vsdBgPath = "images/scene.jpg"))
+        val deleted = repository.insertFolder(folder(3))
+        repository.softDeleteFolder(deleted)
+        val cardId = repository.observeFolderCards(2).first().first().card.id
+        val before = repository.exportContents()
+        suspend fun assertRejected(source: Long, destination: Long, selectedFolders: Set<Long>, selectedCards: Set<Long>) {
+            try {
+                repository.moveSelection(source, destination, selectedFolders, selectedCards)
+                fail("Virheellinen siirto hyväksyttiin.")
+            } catch (_: IllegalArgumentException) {
+                assertEquals(before, repository.exportContents())
+            }
+        }
+
+        assertRejected(2, selected, setOf(selected), setOf(cardId))
+        assertRejected(2, descendant, setOf(selected), setOf(cardId))
+        assertRejected(2, scene, setOf(selected), setOf(cardId))
+        assertRejected(2, deleted, setOf(selected), setOf(cardId))
+        assertRejected(2, 3, setOf(selected), setOf(cardId, Long.MAX_VALUE))
+        assertRejected(2, 3, setOf(1), emptySet())
+        assertRejected(2, 2, emptySet(), setOf(cardId))
+
+        val snapshot = repository.moveSelection(2, scene, emptySet(), setOf(cardId))
+        assertEquals(listOf(cardId to 0), repository.observeFolderCards(scene).first().map { it.card.id to it.card.sortOrder })
+        repository.undoMove(snapshot)
+        assertEquals(before, repository.exportContents())
+    }
+
+    @Test
     fun libraryDeletionProtectsSharedAndUndoableImagesAndVsdBackgrounds() = runBlocking {
         repository.initialize()
         val path = "images/library-shared.jpg"

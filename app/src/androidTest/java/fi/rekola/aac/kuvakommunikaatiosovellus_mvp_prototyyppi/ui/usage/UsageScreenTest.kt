@@ -58,11 +58,13 @@ class UsageScreenTest {
     }
 
     @Test fun categorySheetOffersOnePressJumpToFolder() {
-        compose.onNodeWithText("Kansiot").performClick()
+        compose.onNodeWithText("Kansiot").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Kansiot")
+            .assertWidthIsAtLeast(52.dp).assertHeightIsAtLeast(52.dp).performClick()
         compose.onNodeWithText("Valitse kansio").assertIsDisplayed()
         compose.onAllNodesWithContentDescription("Kansio: Ruoka ja juoma").onLast().performClick()
         compose.onNodeWithContentDescription("Kuvakortti: Vesi").assertIsDisplayed()
-        compose.onNodeWithText("Koti").performClick()
+        compose.onNodeWithContentDescription("Koti").performClick()
         compose.onNodeWithContentDescription("Kansio: Ruoka ja juoma").assertIsDisplayed()
     }
 
@@ -114,8 +116,13 @@ class UsageScreenTest {
         val question = compose.onNodeWithText("Laske ", substring = true).fetchSemanticsNode()
             .config[SemanticsProperties.Text].joinToString("") { it.text }
         val numbers = Regex("\\d+").findAll(question).map { it.value.toInt() }.toList()
-        compose.onNodeWithText("Vastaus").performTextInput((numbers[0] * numbers[1]).toString())
-        compose.onNodeWithText("Avaa", substring = false).performClick()
+        val answer = (numbers[0] * numbers[1]).toString()
+        val input = compose.onNodeWithText("Vastaus")
+        input.performTextInput(answer.dropLast(1).ifEmpty { "0" })
+        compose.onNodeWithText("Vain aikuiselle").assertIsDisplayed()
+        compose.onNodeWithText("Vastaus ei ole oikein.", substring = true).assertDoesNotExist()
+        input.performTextReplacement(answer)
+        compose.onNodeWithText("Vain aikuiselle").assertDoesNotExist()
         compose.onNodeWithText("Muokkaustila", substring = false).assertIsDisplayed()
         compose.onNodeWithText("Asetukset", substring = false).performClick()
         compose.onNodeWithText("Näkymä ja asettelu").assertIsDisplayed()
@@ -134,11 +141,15 @@ class UsageScreenTest {
             compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == orientation }
             for (position in NavBarPosition.entries) {
                 settings(testSettings.copy(navBarPosition = position, showGridScrollArrows = true))
-                compose.onNodeWithText("Koti").assertIsDisplayed()
+                compose.onNodeWithText("Koti").assertDoesNotExist()
+                compose.onNodeWithContentDescription("Koti").assertIsDisplayed()
+                    .assertWidthIsAtLeast(52.dp).assertHeightIsAtLeast(52.dp)
                 if (position == NavBarPosition.LEFT || position == NavBarPosition.RIGHT) {
-                    compose.onNodeWithContentDescription("Muut sanat").performScrollTo()
+                    compose.onNodeWithContentDescription("Muut ydinsanat").performScrollTo()
                 }
-                compose.onNodeWithContentDescription("Muut sanat").performClick()
+                compose.onNodeWithText("Muut").assertDoesNotExist()
+                compose.onNodeWithContentDescription("Muut ydinsanat")
+                    .assertWidthIsAtLeast(52.dp).assertHeightIsAtLeast(52.dp).performClick()
                 compose.onNodeWithContentDescription("Kuvakortti: Tarvitsen apua").assertIsDisplayed()
                 compose.onNodeWithContentDescription("Kuvakortti: Tarvitsen apua").performClick()
                 compose.onNodeWithContentDescription("Toista lause: Tarvitsen apua").assertExists()

@@ -196,6 +196,12 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
             SettingSwitch("Näytä viestipalkki", settings.showMessageBar, state.canEdit) { value ->
                 viewModel.changeSettings { it.copy(showMessageBar = value) }
             }
+            SettingSwitch("Älykäs lausemuotoilu ja välimerkit",
+                settings.smartSentenceFormatting, state.canEdit) { value ->
+                viewModel.changeSettings { it.copy(smartSentenceFormatting = value) }
+            }
+            Text("Lisää viestipalkkiin välimerkkipainikkeet, automaattiset alkukirjaimet ja " +
+                "yksinkertaisen suomenkielisen lausetaivutuksen.")
             SettingSwitch("Lyhennä pitkät nimet ruudukossa", settings.shortenLongTileLabels, state.canEdit) { value ->
                 viewModel.changeSettings { it.copy(shortenLongTileLabels = value) }
             }
@@ -209,6 +215,12 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                     NavBarPosition.LEFT to "Vasen laita", NavBarPosition.RIGHT to "Oikea laita"), state.canEdit) { value ->
                 viewModel.changeSettings { it.copy(navBarPosition = value) }
             }
+            SettingSwitch("Piilota puhelimen alareunan navigaatiopainikkeet",
+                settings.hideSystemNavigationBar, state.canEdit) { value ->
+                viewModel.changeSettings { it.copy(hideSystemNavigationBar = value) }
+            }
+            Text("Piilottaa Androidin paluu-, koti- ja yleiskatsauspainikkeet vahinkopainallusten estämiseksi. " +
+                "Painikkeet saa näkyviin pyyhkäisemällä alareunasta ylöspäin.")
             SettingSwitch("Näytä kuvakorttien selausnuolet", settings.showGridScrollArrows, state.canEdit) { value ->
                 viewModel.changeSettings { it.copy(showGridScrollArrows = value) }
             }

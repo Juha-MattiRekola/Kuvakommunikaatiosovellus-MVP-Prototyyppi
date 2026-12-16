@@ -8,6 +8,9 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordFormsP
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 internal data class AudioPlaybackItem(
@@ -56,6 +59,68 @@ internal class ReplacingPlayback(private val scope: CoroutineScope) {
     }
 }
 
+internal data class SyllableUtterance(
+    val text: String,
+    val rateMultiplier: Float = 1f,
+    val trailingPauseMs: Long = 210L,
+) {
+    companion object {
+        fun from(syllable: String): SyllableUtterance {
+            val text = TtsSyllablePronunciationSanitizer.sanitize(syllable)
+            return if (TtsSyllablePronunciationSanitizer.isSingleVowel(text)) {
+                SyllableUtterance(text, rateMultiplier = 1.45f, trailingPauseMs = 120L)
+            } else {
+                SyllableUtterance(text)
+            }
+        }
+    }
+}
+
+private val spokenWord = Regex("[\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N}]*(?:[-’'][\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N}]*)*")
+
+/** UTF-16 offsets into the one utterance. Estimates are used only until a valid engine range arrives. */
+internal suspend fun playUnifiedSpeech(
+    text: String,
+    speechRate: Float,
+    onRange: (start: Int, endExclusive: Int) -> Unit,
+    speak: suspend (onStart: () -> Unit, onRange: (Int, Int) -> Unit) -> Unit,
+) = coroutineScope {
+    var started = false
+    var finished = false
+    var lastEngineStart = -1
+    var fallback: Job? = null
+    try {
+        speak(
+            {
+                if (!started && !finished && isActive && lastEngineStart == -1) {
+                    started = true
+                    fallback = launch {
+                        // Give engines that send word timings a chance before estimating.
+                        delay(180)
+                        for (word in spokenWord.findAll(text)) {
+                            onRange(word.range.first, word.range.last + 1)
+                            val estimate = 110 + 48 * word.value.length
+                            delay((estimate / speechRate).toLong().coerceIn(140L, 1600L))
+                        }
+                    }
+                }
+            },
+            { start, end ->
+                if (!finished && isActive && start >= 0 && start >= lastEngineStart &&
+                    end > start && end <= text.length
+                ) {
+                    lastEngineStart = start
+                    fallback?.cancel()
+                    onRange(start, end)
+                }
+            },
+        )
+    } finally {
+        finished = true
+        fallback?.cancel()
+    }
+}
+
 /**
  * Normaali ääni odotetaan loppuun ennen tavutusta. Yksitavuisia ilmauksia ei toisteta.
  * Monisanaisessa ilmauksessa toistetaan kaikki sanat, jos tavuja on yhteensä vähintään kaksi.
@@ -63,17 +128,19 @@ internal class ReplacingPlayback(private val scope: CoroutineScope) {
 internal suspend fun playWithSyllables(
     words: List<List<String>>,
     normal: suspend () -> Unit,
-    speak: suspend (String) -> Unit,
+    speak: suspend (SyllableUtterance) -> Unit,
     silence: suspend (Long) -> Unit,
 ) {
     normal()
     if (words.sumOf { it.size } < 2) return
     silence(400)
-    words.forEachIndexed { wordIndex, syllables ->
-        if (wordIndex > 0) silence(320)
-        syllables.forEachIndexed { syllableIndex, syllable ->
-            if (syllableIndex > 0) silence(210)
-            speak(TtsSyllablePronunciationSanitizer.sanitize(syllable))
+    var previous: SyllableUtterance? = null
+    for (syllables in words) {
+        syllables.forEachIndexed { index, syllable ->
+            previous?.let { silence(it.trailingPauseMs + if (index == 0) 110L else 0L) }
+            val utterance = SyllableUtterance.from(syllable)
+            speak(utterance)
+            previous = utterance
         }
     }
 }

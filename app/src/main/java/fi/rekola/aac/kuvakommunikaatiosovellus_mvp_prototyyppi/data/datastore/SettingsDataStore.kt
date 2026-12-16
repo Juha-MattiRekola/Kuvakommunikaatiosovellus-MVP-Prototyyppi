@@ -84,6 +84,8 @@ class SettingsDataStore(private val dataStore: DataStore<Preferences>) {
             preferences[Keys.shortenLongTileLabels] = settings.shortenLongTileLabels
             preferences[Keys.showMessageBar] = settings.showMessageBar
             preferences[Keys.showMessageBarArrows] = settings.showMessageBarArrows
+            preferences[Keys.smartSentenceFormatting] = settings.smartSentenceFormatting
+            preferences[Keys.hideSystemNavigationBar] = settings.hideSystemNavigationBar
             preferences[Keys.navBarPosition] = settings.navBarPosition.name
             preferences[Keys.showGridScrollArrows] = settings.showGridScrollArrows
             preferences[Keys.minPressDurationMs] = settings.minPressDurationMs
@@ -118,6 +120,8 @@ class SettingsDataStore(private val dataStore: DataStore<Preferences>) {
             shortenLongTileLabels = preferences[Keys.shortenLongTileLabels] ?: defaults.shortenLongTileLabels,
             showMessageBar = preferences[Keys.showMessageBar] ?: defaults.showMessageBar,
             showMessageBarArrows = preferences[Keys.showMessageBarArrows] ?: defaults.showMessageBarArrows,
+            smartSentenceFormatting = preferences[Keys.smartSentenceFormatting] ?: defaults.smartSentenceFormatting,
+            hideSystemNavigationBar = preferences[Keys.hideSystemNavigationBar] ?: defaults.hideSystemNavigationBar,
             navBarPosition = preferences[Keys.navBarPosition]?.let { enumValueOf<NavBarPosition>(it) }
                 ?: defaults.navBarPosition,
             showGridScrollArrows = preferences[Keys.showGridScrollArrows] ?: defaults.showGridScrollArrows,
@@ -154,6 +158,8 @@ class SettingsDataStore(private val dataStore: DataStore<Preferences>) {
         val shortenLongTileLabels = booleanPreferencesKey("shorten_long_tile_labels")
         val showMessageBar = booleanPreferencesKey("show_message_bar")
         val showMessageBarArrows = booleanPreferencesKey("show_message_bar_arrows")
+        val smartSentenceFormatting = booleanPreferencesKey("smart_sentence_formatting")
+        val hideSystemNavigationBar = booleanPreferencesKey("hide_system_navigation_bar")
         val navBarPosition = stringPreferencesKey("nav_bar_position")
         val showGridScrollArrows = booleanPreferencesKey("show_grid_scroll_arrows")
         val minPressDurationMs = longPreferencesKey("min_press_duration_ms")

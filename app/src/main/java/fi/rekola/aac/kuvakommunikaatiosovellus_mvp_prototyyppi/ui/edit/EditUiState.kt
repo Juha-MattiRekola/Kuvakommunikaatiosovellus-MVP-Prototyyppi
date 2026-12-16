@@ -47,6 +47,7 @@ data class EditUiState(
     val selectionMode: Boolean = false,
     val deleting: Boolean = false,
     val arranging: Boolean = false,
+    val moveDestinationId: Long? = null,
     val libraryImages: List<String> = emptyList(),
     val imageReferences: List<ImageReference> = emptyList(),
     val drafts: List<ContentDraft> = emptyList(),
@@ -61,6 +62,33 @@ data class EditUiState(
 ) {
     val draft: ContentDraft? get() = drafts.getOrNull(draftIndex)
     val canGoBack: Boolean get() = currentFolderId != StarterVocabulary.ROOT_ID
+    val canChooseMoveDestination: Boolean get() = selectionMode && !deleting && !arranging &&
+        !loading && !busy && (selectedFolders.isNotEmpty() || selectedCards.isNotEmpty())
+
+    internal fun moveDestinationPath(id: Long): List<KansioEntity> {
+        val foldersById = allFolders.associateBy { it.folder.id }
+        val visited = mutableSetOf<Long>()
+        val path = mutableListOf<KansioEntity>()
+        var current = foldersById[id]?.folder
+        while (current != null && !current.isDeleted && current.id !in selectedFolders && visited.add(current.id)) {
+            path += current
+            if (current.id == StarterVocabulary.ROOT_ID && current.parentId == null) return path.asReversed()
+            current = current.parentId?.let { foldersById[it]?.folder }
+        }
+        return emptyList()
+    }
+
+    internal fun moveDestinationIssue(id: Long): String? {
+        val destination = moveDestinationPath(id).lastOrNull()
+            ?: return "Kansiota ei voi käyttää siirtokohteena."
+        return when {
+            id == currentFolderId -> "Kohteet ovat jo tässä kansiossa."
+            destination.pageType == "GRID" -> null
+            destination.pageType == "VSD" && selectedFolders.isEmpty() -> null
+            destination.pageType == "VSD" -> "Tilannekuvasivulle voi siirtää vain kuvakortteja."
+            else -> "Kansiota ei voi käyttää siirtokohteena."
+        }
+    }
     fun imageInUse(path: String): Boolean = imageReferences.any { it.imagePath == path } ||
         drafts.any { draft -> draft.folder?.vsdBgPath == path || draft.images.any { it.imagePath == path } }
     fun otherPinnedCount(card: KuvakorttiEntity): Int {

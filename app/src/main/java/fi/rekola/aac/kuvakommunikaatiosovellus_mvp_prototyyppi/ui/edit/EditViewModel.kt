@@ -33,7 +33,11 @@ class EditViewModel(
     private val state = MutableStateFlow(EditUiState())
     val uiState = state.asStateFlow()
     private val folderId = MutableStateFlow(StarterVocabulary.ROOT_ID)
-    private val undo = ArrayDeque<DeletionSnapshot>()
+    private sealed interface UndoAction {
+        data class Deletion(val snapshot: DeletionSnapshot) : UndoAction
+        data class Move(val snapshot: ContentMoveSnapshot) : UndoAction
+    }
+    private val undo = ArrayDeque<UndoAction>()
     private val draftMedia = linkedSetOf<String>()
     private val obsoleteMedia = linkedSetOf<String>()
     private var nextHotspotId = -1L
@@ -77,7 +81,7 @@ class EditViewModel(
             if (row?.folder?.pageType == "VSD") loadFolderDraft(row)
         }
     }
-    fun lockSession() = state.update { it.copy(sessionUnlocked = false) }
+    fun lockSession() = state.update { it.copy(sessionUnlocked = false, moveDestinationId = null) }
 
     fun onBackupRestored() {
         undo.clear()
@@ -87,7 +91,8 @@ class EditViewModel(
         state.update {
             it.copy(drafts = emptyList(), draftIndex = 0, pendingImages = emptyList(),
                 undoCount = 0, selectedFolders = emptySet(), selectedCards = emptySet(),
-                selectionMode = false, arranging = false, deleting = false, libraryImages = emptyList(), errorMessage = null)
+                selectionMode = false, arranging = false, deleting = false, moveDestinationId = null,
+                libraryImages = emptyList(), errorMessage = null)
         }
         navigate(StarterVocabulary.ROOT_ID, emptyList())
     }
@@ -112,29 +117,61 @@ class EditViewModel(
     fun goHome() = navigate(StarterVocabulary.ROOT_ID, emptyList())
     private fun navigate(id: Long, history: List<Long>) {
         state.update { it.copy(currentFolderId = id, history = history, selectedCards = emptySet(),
-            selectedFolders = emptySet(), selectionMode = false, deleting = false, loading = it.currentFolderId != id) }
+            selectedFolders = emptySet(), selectionMode = false, deleting = false, moveDestinationId = null,
+            loading = it.currentFolderId != id) }
         folderId.value = id
     }
 
     fun selectCard(id: Long) = state.update {
-        if (it.busy || it.arranging) it else it.copy(selectionMode = !it.deleting, selectedCards = toggle(it.selectedCards, id))
+        if (it.busy || it.arranging || it.moveDestinationId != null) it
+        else it.copy(selectionMode = !it.deleting, selectedCards = toggle(it.selectedCards, id))
     }
     fun selectFolder(id: Long) = state.update {
-        if (it.busy || it.arranging) it else it.copy(selectionMode = !it.deleting, selectedFolders = toggle(it.selectedFolders, id))
+        if (it.busy || it.arranging || it.moveDestinationId != null) it
+        else it.copy(selectionMode = !it.deleting, selectedFolders = toggle(it.selectedFolders, id))
     }
     private fun toggle(ids: Set<Long>, id: Long) = if (id in ids) ids - id else ids + id
     fun clearSelection() = state.update {
-        it.copy(selectionMode = false, deleting = false, selectedCards = emptySet(), selectedFolders = emptySet())
+        it.copy(selectionMode = false, deleting = false, selectedCards = emptySet(), selectedFolders = emptySet(),
+            moveDestinationId = null)
     }
 
     fun toggleArranging() = state.update {
         if (it.busy) it else it.copy(arranging = !it.arranging, deleting = false,
-            selectionMode = false, selectedCards = emptySet(), selectedFolders = emptySet())
+            selectionMode = false, selectedCards = emptySet(), selectedFolders = emptySet(), moveDestinationId = null)
     }
 
     fun toggleDeleting() = state.update {
         if (it.busy) it else it.copy(deleting = !it.deleting, arranging = false,
-            selectionMode = false, selectedCards = emptySet(), selectedFolders = emptySet())
+            selectionMode = false, selectedCards = emptySet(), selectedFolders = emptySet(), moveDestinationId = null)
+    }
+
+    fun beginMoveSelection() = state.update {
+        if (!it.canChooseMoveDestination) it
+        else it.copy(moveDestinationId = it.currentFolderId, errorMessage = null)
+    }
+
+    fun browseMoveDestination(id: Long) = state.update {
+        if (it.busy || it.moveDestinationId == null || it.moveDestinationPath(id).isEmpty()) it
+        else it.copy(moveDestinationId = id, errorMessage = null)
+    }
+
+    fun cancelMoveSelection() = state.update {
+        if (it.busy || it.moveDestinationId == null) it
+        else it.copy(moveDestinationId = null, errorMessage = null)
+    }
+
+    fun confirmMoveSelection() {
+        val selected = state.value
+        val destination = selected.moveDestinationId ?: return
+        if (!selected.canChooseMoveDestination || selected.moveDestinationIssue(destination) != null) return
+        operation("Siirtäminen epäonnistui. Valitse kohdekansio uudelleen.") {
+            val snapshot = repository.moveSelection(selected.currentFolderId, destination,
+                selected.selectedFolders, selected.selectedCards)
+            undo.addLast(UndoAction.Move(snapshot))
+            state.update { it.copy(undoCount = undo.size) }
+            clearSelection()
+        }
     }
 
     fun moveContent(id: Long, folder: Boolean, delta: Int) = operation("Järjestyksen tallentaminen epäonnistui.") {
@@ -429,7 +466,7 @@ class EditViewModel(
         val savedFolderId = if (vsd != null) {
             val result = repository.saveVsdPage(FolderWithImages(checkNotNull(vsd.folder), vsd.images), vsd.hotspots)
             obsoleteMedia += result.obsoletePaths.filterNot { it.startsWith("images/") }
-            if (result.deletion.hotspotIds.isNotEmpty()) undo.addLast(result.deletion)
+            if (result.deletion.hotspotIds.isNotEmpty()) undo.addLast(UndoAction.Deletion(result.deletion))
             state.update { it.copy(undoCount = undo.size) }
             result.folderId
         } else {
@@ -459,13 +496,15 @@ class EditViewModel(
         val selected = state.value
         if (!selected.deleting) return@operation
         require(selected.selectedCards.isNotEmpty() || selected.selectedFolders.isNotEmpty()) { "Valitse poistettavat kuvat." }
-        undo.addLast(repository.softDeleteSelection(selected.selectedFolders, selected.selectedCards))
+        undo.addLast(UndoAction.Deletion(repository.softDeleteSelection(selected.selectedFolders, selected.selectedCards)))
         state.update { it.copy(undoCount = undo.size) }
         clearSelection()
     }
-    fun undoDeletion() = operation("Poiston kumoaminen epäonnistui.") {
-        val snapshot = undo.lastOrNull() ?: return@operation
-        repository.restore(snapshot)
+    fun undoLastChange() = operation("Muutoksen kumoaminen epäonnistui.") {
+        when (val action = undo.lastOrNull() ?: return@operation) {
+            is UndoAction.Deletion -> repository.restore(action.snapshot)
+            is UndoAction.Move -> repository.undoMove(action.snapshot)
+        }
         undo.removeLast()
         state.update { it.copy(undoCount = undo.size) }
     }

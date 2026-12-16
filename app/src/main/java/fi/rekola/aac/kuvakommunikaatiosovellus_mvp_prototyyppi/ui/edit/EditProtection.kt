@@ -12,7 +12,7 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.*
 import kotlin.random.Random
 
 data class MathChallenge(val first: Int, val second: Int) {
-    fun accepts(answer: String): Boolean = answer.toIntOrNull() == first * second
+    fun accepts(answer: String): Boolean = answer.trim().toIntOrNull() == first * second
     companion object { fun random() = MathChallenge(Random.nextInt(2, 10), Random.nextInt(2, 10)) }
 }
 
@@ -25,17 +25,52 @@ object EditProtection {
         }
 }
 
+internal enum class EditGateResult { Pending, Incorrect, Unlock }
+
+internal class EditGate(private val settings: AppSettings, private val challenge: MathChallenge) {
+    private var unlocked = false
+
+    fun onInputChanged(answer: String): EditGateResult =
+        if (settings.editProtectionType == EditProtectionType.MATH) check(answer, submitted = false)
+        else EditGateResult.Pending
+
+    fun onSubmit(answer: String): EditGateResult = check(answer, submitted = true)
+
+    private fun check(answer: String, submitted: Boolean): EditGateResult = when {
+        unlocked -> EditGateResult.Pending
+        EditProtection.accepts(settings, answer, challenge) -> {
+            unlocked = true
+            EditGateResult.Unlock
+        }
+        submitted -> EditGateResult.Incorrect
+        else -> EditGateResult.Pending
+    }
+}
+
 @Composable
 fun EditProtectionDialog(settings: AppSettings, onDismiss: () -> Unit, onUnlock: () -> Unit) {
     var dialogInput by remember { mutableStateOf<EditorInput?>(null) }
     val challenge = remember { MathChallenge.random() }
-    var answer by remember { mutableStateOf("") }
-    var incorrect by remember { mutableStateOf(false) }
-    val pin = settings.editProtectionType == EditProtectionType.PIN
-    val input = pin || settings.editProtectionType == EditProtectionType.MATH
-    val submit = {
+    val type = settings.editProtectionType
+    val pinCode = settings.editPinCode
+    val gate = remember(type, pinCode) { EditGate(settings, challenge) }
+    var answer by remember(gate) { mutableStateOf("") }
+    var incorrect by remember(gate) { mutableStateOf(false) }
+    val pin = type == EditProtectionType.PIN
+    val input = pin || type == EditProtectionType.MATH
+    val unlock = {
         dialogInput?.dismiss()
-        if (EditProtection.accepts(settings, answer, challenge)) onUnlock() else incorrect = true
+        onUnlock()
+    }
+    val submit = {
+        when (gate.onSubmit(answer)) {
+            EditGateResult.Unlock -> unlock()
+            EditGateResult.Incorrect -> {
+                dialogInput?.dismiss()
+                incorrect = true
+            }
+            EditGateResult.Pending -> Unit
+        }
     }
     AlertDialog(
         onDismissRequest = { dialogInput?.dismiss(); onDismiss() },
@@ -51,7 +86,11 @@ fun EditProtectionDialog(settings: AppSettings, onDismiss: () -> Unit, onUnlock:
                 Text(if (pin) "Kirjoita PIN-koodi." else if (input)
                     "Laske ${challenge.first} × ${challenge.second}." else "Siirrytäänkö muokkaustilaan?")
                 if (input) OutlinedTextField(
-                    answer, { answer = it.filter { char -> char in '0'..'9' }; incorrect = false },
+                    answer, {
+                        answer = if (pin) it.filter { char -> char in '0'..'9' } else it
+                        incorrect = false
+                        if (gate.onInputChanged(answer) == EditGateResult.Unlock) unlock()
+                    },
                     label = { Text(if (pin) "PIN-koodi" else "Vastaus") },
                     singleLine = true, isError = incorrect,
                     modifier = Modifier.fillMaxWidth().then(editorInput.fieldModifier()),

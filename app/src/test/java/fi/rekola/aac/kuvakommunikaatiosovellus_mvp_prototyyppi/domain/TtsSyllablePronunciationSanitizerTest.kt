@@ -5,26 +5,40 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TtsSyllablePronunciationSanitizerTest {
-    @Test fun `every consonant vowel combination is protected except safe native words`() {
-        for (c in "bcdfghjklmnpqrstvwxzšž") for (v in "aeiouyäö") {
-            val syllable = "$c$v"
-            val expected = if (syllable in setOf("ja", "se", "ne", "jo")) syllable else "${syllable}h"
-            assertEquals(syllable, expected, sanitize(syllable))
+    @Test fun `keeps short safe syllables short and protects known problem syllables`() {
+        "lo lu pa pu ne ni na hu ho ha ra re ri ro ru si sa se ta te tu va ve vi vo vu le li mo mu po pi ku ki ja jo"
+            .split(" ").forEach { assertEquals(it, sanitize(it.uppercase())) }
+        "ko ka to hy my ky ry py ma ti ke pe la su he me be we do go so by no ok ai au eu ie ui klo"
+            .split(" ").forEach { assertEquals("${it}h", sanitize(it)) }
+    }
+
+    @Test fun `English homographs receive Finnish pronunciation support`() {
+        mapOf("jump" to "jumpp", "just" to "justt", "jet" to "jett", "box" to "boks").forEach { (word, expected) ->
+            assertEquals(expected, sanitize(word))
+        }
+        ("jump just jet job jam jog jug jazz ball play stop shop chat club bus cat dog car bar " +
+            "run fun cup hat map top pop hot pot box bed red pen ten boy toy key ice web app").split(" ").forEach {
+            assertNotEquals(it, sanitize(it))
+            assertTrue(sanitize(it).all(Char::isLetter))
         }
     }
 
     @Test fun `every vowel consonant combination doubles its ending except safe native words`() {
         for (v in "aeiouyäö") for (c in "bcdfghjklmnpqrstvwxzšž") {
             val syllable = "$v$c"
-            val expected = if (syllable in setOf("on", "en", "et")) syllable else syllable + c
+            val expected = when (syllable) {
+                "on", "en", "et" -> syllable
+                "ok" -> "okh"
+                else -> syllable + c
+            }
             assertEquals(syllable, expected, sanitize(syllable))
         }
     }
 
-    @Test fun `all vowel pairs are protected except native words and long vowels`() {
+    @Test fun `only known problem vowel pairs get modified`() {
         for (a in "aeiouyäö") for (b in "aeiouyäö") {
             val pair = "$a$b"
-            val expected = if (a == b || pair in setOf("ei", "oi", "yö")) pair else "${pair}h"
+            val expected = if (pair in setOf("ai", "au", "eu", "ie", "ui", "oy", "ay", "ao")) "${pair}h" else pair
             assertEquals(pair, expected, sanitize(pair))
         }
     }
@@ -62,7 +76,7 @@ class TtsSyllablePronunciationSanitizerTest {
     @Test fun `lowercases with Finnish locale and removes everything except letters`() {
         val previous = Locale.getDefault()
         try {
-            Locale.setDefault(Locale("tr", "TR"))
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
             assertEquals("tih", sanitize("TI"))
             assertEquals("äöå", sanitize(" Ä-Ö.Å!? 123\u00AD"))
             assertEquals("koh", sanitize("-KO.\u00AD"))
@@ -85,9 +99,11 @@ class TtsSyllablePronunciationSanitizerTest {
         mapOf(
             "Mai-to" to listOf("mai", "toh"),
             "Ruo-ka ja juo-ma" to listOf("ruo", "kah", "ja", "juo", "mah"),
-            "Ko-ti ja kou-lu" to listOf("koh", "tih", "ja", "kou", "luh"),
+            "Ko-ti ja kou-lu" to listOf("koh", "tih", "ja", "kou", "lu"),
             "hy-my-naa-ma" to listOf("hyh", "myh", "naa", "mah"),
-            "ai-ka au-to eu-ro ui-da" to listOf("aih", "kah", "auh", "toh", "euh", "roh", "uih", "dah"),
+            "ai-ka au-to eu-ro ui-da" to listOf("aih", "kah", "auh", "toh", "euh", "ro", "uih", "da"),
+            "o-lo-huo-ne jump-pa-pal-lo pis-to-ra-si-a" to
+                listOf("o", "lo", "huo", "ne", "jumpp", "pa", "pal", "lo", "pis", "toh", "ra", "si", "a"),
         ).forEach { (display, expected) ->
             val words = FinnishSyllabifier.syllabify(
                 "ignored",

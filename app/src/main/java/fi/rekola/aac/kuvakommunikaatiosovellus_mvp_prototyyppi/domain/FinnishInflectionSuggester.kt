@@ -93,6 +93,16 @@ object FinnishInflectionSuggester {
         "koti" to "kodin kotia kotiin kotona kotoa",
         "koulu" to "koulun koulua kouluun",
         "vessa" to "vessan vessaa vessaan",
+        "omena" to "omenan omenaa omenaan",
+        "banaani" to "banaanin banaania banaaniin",
+        "appelsiini" to "appelsiinin appelsiinia appelsiiniin",
+        "riisi" to "riisin riisiä riisiin",
+        "kahvi" to "kahvin kahvia kahviin",
+        "tee" to "teen teetä teehen",
+        "puisto" to "puiston puistoa puistoon",
+        "kauppa" to "kaupan kauppaa kauppaan",
+        "huone" to "huoneen huonetta huoneeseen",
+        "päiväkoti" to "päiväkodin päiväkotia päiväkotiin",
         "kirja" to "kirjan kirjaa kirjaan",
         "kaveri" to "kaverin kaveria kaveriin",
         "ystävä" to "ystävän ystävää ystävään",
@@ -208,6 +218,24 @@ object FinnishInflectionSuggester {
             ?: regularForms(base, a)
         return forms.distinct()
     }
+
+    internal enum class NominalCase { GENITIVE, PARTITIVE, INESSIVE, ELATIVE, ILLATIVE }
+
+    internal fun inflectKnownNominal(word: String, case: NominalCase): String? {
+        val base = normalizedBase(word) ?: return null
+        val (genitive, partitive, illative) = nominals[base]?.split(' ') ?: return null
+        val stem = genitive.dropLast(1)
+        return when (case) {
+            NominalCase.GENITIVE -> genitive
+            NominalCase.PARTITIVE -> partitive
+            NominalCase.ILLATIVE -> illative
+            NominalCase.INESSIVE -> if (base == "koti") "kotona" else "${stem}ss${harmony(base)}"
+            NominalCase.ELATIVE -> "${stem}st${harmony(base)}"
+        }
+    }
+
+    internal fun presentOfKnownVerb(word: String, personIndex: Int): String? =
+        verbs[normalizedBase(word)]?.split(' ')?.getOrNull(personIndex)
 
     private fun harmony(stem: String) = if (stem.any { it in "aou" }) "a" else "ä"
 

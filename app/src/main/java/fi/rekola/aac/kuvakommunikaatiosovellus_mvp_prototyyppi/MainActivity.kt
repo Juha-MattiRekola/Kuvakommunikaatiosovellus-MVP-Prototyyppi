@@ -7,8 +7,16 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.Modifier
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
@@ -35,7 +43,9 @@ class MainActivity : ComponentActivity() {
     private var lastActivity = LocalDateTime.now()
     private var usage: UsageViewModel? = null
     private val scanKeysDown = mutableSetOf<Int>()
+    private var hideSystemNavigationBar: Boolean? = null
 
+    @OptIn(ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -62,6 +72,15 @@ class MainActivity : ComponentActivity() {
         val editViewModel = ViewModelProvider(this, factory)[EditViewModel::class.java]
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                container.settingsDataStore.settings.map { it.hideSystemNavigationBar }
+                    .distinctUntilChanged().collectLatest { hide ->
+                        hideSystemNavigationBar = hide
+                        updateSystemNavigationBar()
+                    }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
                 try {
                     usageViewModel.uiState.map { it.settings }.distinctUntilChanged().collectLatest { settings ->
                         while (true) {
@@ -78,8 +97,33 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             KuvakommunikaatiosovellusMVPPrototyyppiTheme {
-                AacNavHost(usageViewModel, editViewModel, container, Modifier.safeDrawingPadding())
+                // Reserve the same space when a swipe temporarily reveals the navigation bar.
+                val insets = WindowInsets.safeDrawing.union(WindowInsets.navigationBarsIgnoringVisibility)
+                AacNavHost(usageViewModel, editViewModel, container, Modifier.windowInsetsPadding(insets))
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateSystemNavigationBar()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) updateSystemNavigationBar()
+    }
+
+    private fun updateSystemNavigationBar() {
+        val hide = hideSystemNavigationBar ?: return
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        val navigationBars = WindowInsetsCompat.Type.navigationBars()
+        if (hide) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(navigationBars)
+        } else {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+            controller.show(navigationBars)
         }
     }
 

@@ -40,11 +40,16 @@ object FinnishSyllabifier {
             }
             val first = lower[index++]
             val pair = "$first${lower.getOrNull(index)}"
+            // Monikon genetiivin lopun -i-en jakautuu (pa-pe-ri-en), mutta tien ei.
+            val pluralGenitive = pair == "ie" && previousVowelEnd >= 0 &&
+                index + 2 == lower.size && lower.last() == 'n'
+            // Avautuva diftongi voi alkaa sanan keskeltä (huo-ne), mutta ei yleensä
+            // toisen ytimen vieressä (ri-en) tai i-loppuisen diftongin edellä (pu-oi).
+            val splitOpeningDiphthong = pair in openingDiphthongs &&
+                (index - 1 == previousVowelEnd || lower.getOrNull(index + 1) == 'i')
             if (index < lower.size && lower[index] in vowels &&
                 (lower[index] == first ||
-                    pair in diphthongs &&
-                    (pair !in openingDiphthongs || previousVowelEnd < 0) &&
-                    (pair != "iy" || previousVowelEnd >= 0))
+                    pair in diphthongs && !pluralGenitive && !splitOpeningDiphthong)
             ) index++
             previousVowelEnd = index
         }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -64,7 +65,8 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
     var x by rememberSaveable { mutableFloatStateOf(0f) }
     var y by rememberSaveable { mutableFloatStateOf(0f) }
     BackHandler {
-        if (add) add = false
+        if (state.moveDestinationId != null) vm.cancelMoveSelection()
+        else if (add) add = false
         else if (library) library = false
         else if (state.arranging) vm.toggleArranging()
         else if (state.selectionMode || state.deleting) vm.clearSelection()
@@ -84,7 +86,7 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             EditButton("Poistu muokkaustilasta", Icons.Default.Lock, !state.busy) { vm.exit(onExit) }
             EditButton("Kumoa (${state.undoCount})", Icons.AutoMirrored.Filled.Undo,
-                state.undoCount > 0 && !state.busy, onClick = vm::undoDeletion)
+                state.undoCount > 0 && !state.busy, onClick = vm::undoLastChange)
             EditButton("Asetukset", Icons.Default.Settings, !state.busy, onClick = onSettings)
             EditButton(if (state.arranging) "Valmis järjestely" else "Järjestä", Icons.Default.SwapVert,
                 !state.busy, onClick = vm::toggleArranging)
@@ -103,7 +105,7 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
             else if (state.deleting) "Valitse poistettavat kohteet napauttamalla."
             else "Avaa kansio painamalla. Muokkaa tuplapainalluksella. Valitse muokattavat kortit pitkällä painalluksella.",
             Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
-        state.errorMessage?.let { message ->
+        state.errorMessage?.takeIf { state.moveDestinationId == null }?.let { message ->
             Text(message, Modifier.padding(12.dp).semantics { liveRegion = LiveRegionMode.Polite },
                 color = MaterialTheme.colorScheme.error)
         }
@@ -329,10 +331,16 @@ fun EditScreen(state: EditUiState, vm: EditViewModel, onExit: () -> Unit, onSett
                 if (state.selectedCards.size >= 2) EditButton("Muokkaa valittuja", Icons.Default.Edit, !state.busy) {
                     vm.editCards(state.cards.filter { it.card.id in state.selectedCards }.map { it.card.id })
                 }
+                EditButton("Siirrä...", Icons.AutoMirrored.Filled.DriveFileMove, state.canChooseMoveDestination,
+                    onClick = vm::beginMoveSelection)
                 EditButton("Lopeta valinta", Icons.Default.Close, !state.busy, onClick = vm::clearSelection)
             }
         }
     }
+        state.moveDestinationId?.let { destinationId ->
+            MoveDestinationDialog(state, destinationId, vm::browseMoveDestination, vm::confirmMoveSelection,
+                vm::cancelMoveSelection)
+        }
     }
     if (add) AlertDialog(onDismissRequest = { add = false },
         title = { Text("Lisää kansioon: ${state.currentFolder?.folder?.title.orEmpty()}") },

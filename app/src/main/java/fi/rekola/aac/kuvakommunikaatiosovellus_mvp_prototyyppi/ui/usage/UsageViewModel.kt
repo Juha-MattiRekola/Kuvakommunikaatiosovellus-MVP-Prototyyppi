@@ -12,6 +12,8 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.repository.U
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordForms
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.WordFormsParser
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.FinnishSyllabifier
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.FinnishSentenceComposer
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.FinnishSentenceComposer.Punctuation
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.VsdGeometry
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvakorttiEntity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.service.audio.AudioFeedback
@@ -25,6 +27,8 @@ import java.util.logging.Level
 import java.util.logging.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +39,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 class UsageViewModel(
@@ -56,6 +61,7 @@ class UsageViewModel(
     private var scanBlocked = false
     private var sentenceJob: Job? = null
     private var sequenceId = 0L
+    private var unifiedSequenceId: Long? = null
 
     fun setUsageVisible(visible: Boolean) {
         usageVisible = visible
@@ -92,6 +98,9 @@ class UsageViewModel(
                         addAll(s.coreWords.take(6).map { "core:${it.card.id}" })
                         if (s.settings.showMessageBar) {
                             if (s.messageBarCards.isNotEmpty()) addAll(listOf("sentence", "removeLast", "clearMessage"))
+                            if (s.settings.smartSentenceFormatting && s.messageItems.isNotEmpty() &&
+                                !s.messagePresentation
+                            ) addAll(Punctuation.entries.map { "punctuation:${it.name}" })
                             add(if (s.messagePresentation) "closeMessage" else "flipMessage")
                         }
                     }
@@ -119,6 +128,8 @@ class UsageViewModel(
             "closeCategories" -> showCategories(false)
             "sentence" -> speakSentence()
             "removeLast" -> removeLastMessageCard()
+            "punctuation" -> Punctuation.entries.firstOrNull { "punctuation:${it.name}" == key }
+                ?.let(::addPunctuation)
             "clearMessage" -> clearMessageBar()
             "flipMessage" -> flipMessageBar()
             "closeMessage" -> cancelMessagePlayback()
@@ -153,6 +164,7 @@ class UsageViewModel(
                 observe(audio.state) { playback ->
                     copy(audioState = playback, messagePlaybackIndex = when {
                         playback.sequenceId == sequenceId -> playback.playbackIndex
+                        unifiedSequenceId == sequenceId && playback.errorMessage == null -> messagePlaybackIndex
                         messagePresentation && !playback.isSpeaking && playback.errorMessage == null -> messagePlaybackIndex
                         else -> null
                     })
@@ -255,7 +267,7 @@ class UsageViewModel(
             selectCard(source.copy(card = source.card.copy(
                 label = form, speechText = form, audioPath = null, audioStartMs = 0, audioEndMs = 0,
                 wordForms = null,
-            )), preserveForms = true, thumbnail = pending.thumbnail)
+            )), preserveForms = true, explicitForm = true, thumbnail = pending.thumbnail)
         }
     }
 
@@ -296,7 +308,7 @@ class UsageViewModel(
         return true
     }
 
-    private suspend fun selectCard(card: CardWithImages, preserveForms: Boolean = false,
+    private suspend fun selectCard(card: CardWithImages, preserveForms: Boolean = false, explicitForm: Boolean = false,
         addToMessage: Boolean = true, thumbnail: VsdThumbnail? = null,
         practiceKey: String = "card_${card.card.id}",
         normalPlayback: (suspend () -> Unit)? = null,
@@ -329,7 +341,7 @@ class UsageViewModel(
         mutableState.update {
             it.copy(
                 messageItems = if (settings.showMessageBar && addToMessage && !pending)
-                    it.messageItems + MessageItem(card, thumbnail) else it.messageItems,
+                    it.messageItems + MessageItem(card, thumbnail, explicitForm) else it.messageItems,
                 pendingMessage = MessageItem(card, thumbnail).takeIf { pending },
                 supportedCard = if (preserveForms) it.supportedCard else card,
                 wordForms = if (preserveForms) it.wordForms else forms,
@@ -393,7 +405,25 @@ class UsageViewModel(
 
     fun removeLastMessageCard() {
         cancelMessagePlayback()
-        mutableState.update { it.copy(messageItems = it.messageItems.dropLast(1)) }
+        mutableState.update { state ->
+            val last = state.messageItems.lastOrNull()
+            val remaining = state.messageItems.dropLast(1)
+            state.copy(messageItems = if (state.settings.smartSentenceFormatting && last != null &&
+                last.punctuation.isNotEmpty()
+            ) remaining + last.copy(punctuation = last.punctuation.dropLast(1)) else remaining)
+        }
+    }
+
+    fun addPunctuation(mark: Punctuation) {
+        val state = uiState.value
+        if (!state.settings.showMessageBar || !state.settings.smartSentenceFormatting ||
+            state.messageItems.isEmpty() || state.messagePresentation
+        ) return
+        cancelMessagePlayback()
+        mutableState.update {
+            val last = it.messageItems.last()
+            it.copy(messageItems = it.messageItems.dropLast(1) + last.copy(punctuation = last.punctuation + mark))
+        }
     }
     fun clearMessageBar() {
         cancelMessagePlayback()
@@ -409,15 +439,26 @@ class UsageViewModel(
         sentenceJob?.cancel()
         sentenceJob = null
         sequenceId++
+        unifiedSequenceId = null
         mutableState.update { it.copy(messagePresentation = false, messagePlaybackIndex = null) }
     }
 
     fun speakSentence() {
-        val cards = uiState.value.messageBarCards.map { it.card }
+        val state = uiState.value
+        val cards = state.messageItems.map { it.card.card }
         if (cards.isEmpty()) return
         if (sentenceJob?.isActive == true) { cancelMessagePlayback(); return }
         val id = ++sequenceId
-        val flipped = uiState.value.isMessageFlipped
+        val flipped = state.isMessageFlipped
+        val sentence = if (state.settings.smartSentenceFormatting)
+            FinnishSentenceComposer.compose(state.messageItems.map { it.sentenceWord(forSpeech = true) })
+        else null
+        val unified = sentence?.takeIf {
+            it.text.isNotBlank() && it.text.length <= MAX_UNIFIED_TTS_LENGTH && cards.none { card ->
+                !card.audioPath.isNullOrBlank()
+            }
+        }
+        unifiedSequenceId = id.takeIf { unified != null }
         enlargement?.cancel()
         mutableState.update { it.copy(enlargedCard = null, enlargedThumbnail = null,
             messagePresentation = !flipped) }
@@ -426,15 +467,33 @@ class UsageViewModel(
                 audio.stop()
                 if (flipped) delay(550)
                 mutableState.update { it.copy(messagePresentation = true) }
-                audio.speakMessageSequence(cards, id)
+                if (unified != null) {
+                    val playback = audio.speakUnified(unified.text) { start, end ->
+                        if (unifiedSequenceId == id) {
+                            val index = unified.parts.indexOfFirst { start < it.endExclusive && end > it.start }
+                            if (index >= 0) mutableState.update { it.copy(messagePlaybackIndex = index) }
+                        }
+                    }
+                    try {
+                        playback.join()
+                    } finally {
+                        withContext(NonCancellable) { playback.cancelAndJoin() }
+                    }
+                } else {
+                    val formattedCards = if (sentence != null) cards.mapIndexed { index, card ->
+                        card.copy(speechText = sentence.parts[index].text)
+                    } else cards
+                    audio.speakMessageSequence(formattedCards, id)
+                }
                 if (audio.state.value.errorMessage == null) delay(500)
             } catch (error: IOException) {
                 report("Lauseen toistaminen epäonnistui.", error)
             } catch (error: IllegalStateException) {
                 report("Lauseen toistaminen epäonnistui.", error)
             } finally {
-                if (sequenceId == id) mutableState.update {
-                    it.copy(messagePresentation = false, messagePlaybackIndex = null)
+                if (sequenceId == id) {
+                    unifiedSequenceId = null
+                    mutableState.update { it.copy(messagePresentation = false, messagePlaybackIndex = null) }
                 }
             }
         }
@@ -462,6 +521,7 @@ class UsageViewModel(
 
     companion object {
         private const val MAX_SYLLABLE_WAIT_MS = 20_000L
+        private const val MAX_UNIFIED_TTS_LENGTH = 4_000
 
         /** Tavutuspuheen vähimmäisnäkyvyys: normaali sana, tauko ja noin 450 ms tavua kohti, vähintään 3,2 s. */
         internal fun syllableEnlargeDurationMs(baseDurationMs: Long, syllableCount: Int): Long =

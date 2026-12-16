@@ -14,6 +14,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -636,6 +637,7 @@ class SettingsViewModelTest {
         override suspend fun speakFolderWithSyllables(folder: KansioEntity) = error("Unexpected syllable preview")
         override suspend fun speakSequence(cards: List<KuvakorttiEntity>) = Unit
         override suspend fun speakMessageSequence(cards: List<KuvakorttiEntity>, sequenceId: Long) = Unit
+        override suspend fun speakUnified(text: String, onRange: (Int, Int) -> Unit): Job = Job().apply { complete() }
         override suspend fun stop() { stopGate?.await(); stops++ }
         override suspend fun release() = Unit
     }

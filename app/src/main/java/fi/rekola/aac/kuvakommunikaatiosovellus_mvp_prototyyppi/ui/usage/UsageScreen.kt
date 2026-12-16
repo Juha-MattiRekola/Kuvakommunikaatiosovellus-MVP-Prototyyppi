@@ -30,7 +30,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -43,7 +45,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -265,6 +266,8 @@ private fun CategoryPicker(state: UsageUiState, viewModel: UsageViewModel, onReq
                 FolderTile(folder, folderActivation(viewModel, folder) { viewModel.showCategories(false) },
                     state.settings.minPressDurationMs,
                     Modifier.height(190.dp).scanHighlight(state.scanKey == "category:${folder.folder.id}"),
+                    imageModifier = Modifier.padding(9.dp),
+                    imageContentScale = ContentScale.Fit,
                     shortenLabel = state.settings.shortenLongTileLabels)
             }
         }
@@ -418,18 +421,14 @@ private fun NavigationBar(state: UsageUiState, vm: UsageViewModel, vertical: Boo
     val inlineExtra = state.settings.scanModeEnabled
     val entryHeight = if (inlineExtra) 96.dp else if (landscape) 64.dp else 76.dp
     Surface(tonalElevation = 2.dp) {
-        val navButton: @Composable (String, androidx.compose.ui.graphics.vector.ImageVector, String, Modifier, () -> Unit) -> Unit =
+        val navButton: @Composable (String, ImageVector, String, Modifier, () -> Unit) -> Unit =
             { label, icon, key, modifier, onClick ->
-                FilledTonalButton(onClick = onClick,
-                    modifier = modifier.heightIn(min = 56.dp).scanHighlight(state.scanKey == key),
+                Button(onClick = onClick,
+                    modifier = modifier.sizeIn(minWidth = 52.dp, minHeight = 56.dp)
+                        .scanHighlight(state.scanKey == key)
+                        .semantics { contentDescription = label },
                     contentPadding = PaddingValues(4.dp)) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(icon, null, if (inlineExtra) Modifier.requiredSize(36.dp) else Modifier.size(24.dp))
-                        Text(label, maxLines = if (inlineExtra) 2 else 1, softWrap = true,
-                            style = if (inlineExtra) MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 14.sp)
-                            else MaterialTheme.typography.labelLarge,
-                            textAlign = TextAlign.Center)
-                    }
+                    Icon(icon, contentDescription = null, modifier = Modifier.size(36.dp))
                 }
             }
         val coreTile: @Composable (CardWithImages, Modifier) -> Unit = { card, modifier ->
@@ -440,9 +439,8 @@ private fun NavigationBar(state: UsageUiState, vm: UsageViewModel, vertical: Boo
         val moreWords: @Composable (Modifier) -> Unit = { modifier ->
             var open by remember { mutableStateOf(false) }
             Box(modifier) {
-                navButton("Muut", Icons.Default.Forum, "more",
+                navButton("Muut ydinsanat", Icons.Default.Forum, "more",
                     Modifier.fillMaxSize().semantics {
-                        contentDescription = "Muut sanat"
                         stateDescription = if (open) "Valikko auki" else "Valikko kiinni"
                     }) { open = true }
                 DropdownMenu(open, onDismissRequest = { open = false }) {
@@ -470,7 +468,7 @@ private fun NavigationBar(state: UsageUiState, vm: UsageViewModel, vertical: Boo
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     val entry = Modifier.width(104.dp)
                     navButton("Koti", Icons.Default.Home, "home", entry, vm::goHome)
-                    navButton("Kansiot", Icons.Default.Category, "categories", entry, categories)
+                    navButton("Kansiot", Icons.Default.Folder, "categories", entry, categories)
                     primary.forEach { coreTile(it, entry.height(96.dp)) }
                     if (inlineExtra) extra.forEach { coreTile(it, entry.height(96.dp)) }
                     else if (extra.isNotEmpty()) moreWords(entry.height(64.dp))
@@ -479,9 +477,11 @@ private fun NavigationBar(state: UsageUiState, vm: UsageViewModel, vertical: Boo
                     "Selaa ydinsanoja alaspäin", Icons.Default.KeyboardArrowDown, scroll.canScrollForward,
                 ) { scope.launch { scroll.animateScrollBy(scroll.viewportSize.toFloat()) } }
             }
-        } else {
+        } else BoxWithConstraints(Modifier.fillMaxWidth()) {
           val scroll = rememberScrollState()
           val density = LocalDensity.current
+          val entryCount = 2 + primary.size + if (inlineExtra) extra.size else if (extra.isNotEmpty()) 1 else 0
+          val needsScroll = maxWidth < 16.dp + 52.dp * entryCount + 6.dp * (entryCount - 1)
           LaunchedEffect(state.scanKey, coreWords, inlineExtra) {
               if (inlineExtra) {
                   val keys = listOf("home", "categories") + (primary + extra).map { "core:${it.card.id}" }
@@ -491,14 +491,18 @@ private fun NavigationBar(state: UsageUiState, vm: UsageViewModel, vertical: Boo
           }
           Row(
             Modifier.fillMaxWidth().height(entryHeight)
-                .then(if (inlineExtra) Modifier.horizontalScroll(scroll) else Modifier)
+                .then(if (inlineExtra || needsScroll) Modifier.horizontalScroll(scroll) else Modifier)
                 .padding(horizontal = 8.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val entry = (if (inlineExtra) Modifier.width(96.dp) else Modifier.weight(1f)).fillMaxHeight()
+            val entry = when {
+                inlineExtra -> Modifier.width(96.dp)
+                needsScroll -> Modifier.width(52.dp)
+                else -> Modifier.weight(1f)
+            }.fillMaxHeight()
             navButton("Koti", Icons.Default.Home, "home", entry, vm::goHome)
-            navButton("Kansiot", Icons.Default.Category, "categories", entry, categories)
+            navButton("Kansiot", Icons.Default.Folder, "categories", entry, categories)
             primary.forEach { coreTile(it, entry) }
             if (inlineExtra) extra.forEach { coreTile(it, entry) }
             else if (extra.isNotEmpty()) moreWords(entry)

@@ -63,7 +63,7 @@ class SpeechPlaybackTest {
             playWithSyllables(
                 FinnishSyllabifier.syllabify("omena"),
                 normal = { events += currentTime to "normal"; delay(1000) },
-                speak = { events += currentTime to it; delay(100) },
+                speak = { events += currentTime to it.text; delay(100) },
                 silence = { events += currentTime to "silence:$it"; delay(it) },
             )
         }
@@ -76,7 +76,7 @@ class SpeechPlaybackTest {
         playback.join()
         assertEquals(listOf(
             0L to "normal", 1000L to "silence:400", 1400L to "o",
-            1500L to "silence:210", 1710L to "meh", 1810L to "silence:210", 2020L to "nah",
+            1500L to "silence:120", 1620L to "meh", 1720L to "silence:210", 1930L to "na",
         ), events)
     }
 
@@ -85,7 +85,7 @@ class SpeechPlaybackTest {
         playWithSyllables(
             FinnishSyllabifier.syllabify("Ruoka ja juoma"),
             normal = { events += "Ruoka ja juoma" },
-            speak = { events += it },
+            speak = { events += it.text },
             silence = { events += "silence:$it" },
         )
         assertEquals(listOf(
@@ -116,9 +116,9 @@ class SpeechPlaybackTest {
         mapOf(
             "Maito" to ("Mai-to" to listOf("mai", "toh")),
             "Ruoka ja juoma" to ("Ruo-ka ja juo-ma" to listOf("ruo", "kah", "ja", "juo", "mah")),
-            "Koti ja koulu" to ("Ko-ti ja kou-lu" to listOf("koh", "tih", "ja", "kou", "luh")),
+            "Koti ja koulu" to ("Ko-ti ja kou-lu" to listOf("koh", "tih", "ja", "kou", "lu")),
             "hymynaama" to ("hy-my-naa-ma" to listOf("hyh", "myh", "naa", "mah")),
-            "aika auto euro" to ("ai-ka au-to eu-ro" to listOf("aih", "kah", "auh", "toh", "euh", "roh")),
+            "aika auto euro" to ("ai-ka au-to eu-ro" to listOf("aih", "kah", "auh", "toh", "euh", "ro")),
         ).forEach { (text, expectation) ->
             val words = FinnishSyllabifier.syllabify(text)
             val originalDisplay = FinnishSyllabifier.display(words)
@@ -126,7 +126,7 @@ class SpeechPlaybackTest {
             playWithSyllables(
                 words,
                 normal = { spoken += text },
-                speak = { spoken += it },
+                speak = { spoken += it.text },
                 silence = {},
             )
             assertEquals(listOf(text) + expectation.second, spoken)
@@ -160,7 +160,7 @@ class SpeechPlaybackTest {
                     playWithSyllables(
                         FinnishSyllabifier.syllabify("auto ja"),
                         normal = { events += "normal"; delay(100) },
-                        speak = { events += it; delay(100) },
+                        speak = { events += it.text; delay(100) },
                         silence = { events += "silence:$it"; delay(it) },
                     )
                 } finally {
@@ -179,6 +179,68 @@ class SpeechPlaybackTest {
             assertEquals(listOf("old-stopped", "new"), events.takeLast(2))
             queue.stop()
         }
+    }
+
+    @Test fun `only lone vowel syllables use faster rate and a shorter following pause`() = runTest {
+        val syllables = mutableListOf<SyllableUtterance>()
+        val pauses = mutableListOf<Long>()
+        playWithSyllables(
+            FinnishSyllabifier.syllabify("pistorasia olohuone"),
+            normal = {},
+            speak = { syllables += it },
+            silence = { pauses += it },
+        )
+        assertEquals(
+            listOf(1f, 1f, 1f, 1f, 1.45f, 1.45f, 1f, 1f, 1f),
+            syllables.map { it.rateMultiplier },
+        )
+        assertEquals(listOf(400L, 210L, 210L, 210L, 210L, 230L, 120L, 210L, 210L), pauses)
+        "aeiouyäö".forEach { assertEquals(1.45f, SyllableUtterance.from("$it").rateMultiplier) }
+        assertEquals(1f, SyllableUtterance.from("oo").rateMultiplier)
+    }
+
+    @Test fun `real UTF-16 ranges cancel estimates and invalid or late ranges are ignored`() = runTest {
+        val events = mutableListOf<Pair<Int, Int>>()
+        var lateCallback: ((Int, Int) -> Unit)? = null
+        val text = "🙂 Hei, mitä kuuluu?"
+        playUnifiedSpeech(text, 1f, { start, end -> events += start to end }) { started, range ->
+            lateCallback = range
+            started()
+            range(-1, 6)
+            range(0, text.length + 1)
+            delay(200)
+            assertEquals(listOf(3 to 6), events)
+            range(8, 12)
+            delay(2000)
+            range(3, 6)
+            range(13, 19)
+        }
+        lateCallback?.invoke(13, 19)
+        assertEquals(listOf(3 to 6, 8 to 12, 13 to 19), events)
+    }
+
+    @Test fun `unified fallback reports whole words after start and stops on replacement`() = runTest {
+        val queue = ReplacingPlayback(backgroundScope)
+        val events = mutableListOf<String>()
+        val text = "Hei, mitä kuuluu?"
+        lateinit var oldRange: (Int, Int) -> Unit
+        queue.replace {
+            playUnifiedSpeech(text, 1f, { start, end -> events += text.substring(start, end) }) { started, range ->
+                oldRange = range
+                delay(500)
+                started()
+                delay(2000)
+            }
+        }
+        advanceTimeBy(600)
+        assertTrue(events.isEmpty())
+        advanceTimeBy(450)
+        assertEquals(listOf("Hei", "mitä"), events)
+        queue.replace { events += "new" }
+        runCurrent()
+        oldRange(10, 16)
+        advanceTimeBy(2000)
+        assertEquals(listOf("Hei", "mitä", "new"), events)
     }
 
     @Test fun `replacement waits for cleanup and stop prevents pending playback`() = runTest {

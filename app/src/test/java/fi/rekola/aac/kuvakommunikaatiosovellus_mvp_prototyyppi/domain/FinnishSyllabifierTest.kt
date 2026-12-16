@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FinnishSyllabifierTest {
+    @Test fun `preserves medial diphthongs and splits doubles and hiatus`() {
+        mapOf(
+            "olohuone" to listOf("o", "lo", "huo", "ne"),
+            "jumppapallo" to listOf("jump", "pa", "pal", "lo"),
+            "pistorasia" to listOf("pis", "to", "ra", "si", "a"),
+            "työhuone" to listOf("työ", "huo", "ne"),
+            "sanomalehti" to listOf("sa", "no", "ma", "leh", "ti"),
+            "puhelimien" to listOf("pu", "he", "li", "mi", "en"),
+            "tien" to listOf("tien"),
+            "kotimielinen" to listOf("ko", "ti", "mie", "li", "nen"),
+        ).forEach { (word, expected) ->
+            assertEquals(word, expected, FinnishSyllabifier.syllabify(word).single())
+        }
+    }
+
     @Test fun `splits vowel nuclei and consonants without losing letters or case`() {
         mapOf(
             "omena" to "o-me-na", "auto" to "au-to", "kissa" to "kis-sa",
@@ -56,7 +71,7 @@ class FinnishSyllabifierTest {
     @Test fun `every Finnish diphthong and long vowel stays together`() {
         listOf(
             "ai", "ei", "oi", "ui", "yi", "äi", "öi", "au", "eu", "iu", "ou",
-            "ey", "äy", "öy", "ie", "uo", "yö", "aa", "ee", "ii", "oo", "uu", "yy", "ää", "öö",
+            "ey", "iy", "äy", "öy", "ie", "uo", "yö", "aa", "ee", "ii", "oo", "uu", "yy", "ää", "öö",
         ).forEach { assertEquals(listOf(listOf(it)), FinnishSyllabifier.syllabify(it)) }
     }
 

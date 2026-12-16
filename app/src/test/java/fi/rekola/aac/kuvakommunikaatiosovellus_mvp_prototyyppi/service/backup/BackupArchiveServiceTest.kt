@@ -58,6 +58,7 @@ class BackupArchiveServiceTest {
         scanMethod = ScanMethod.MANUAL, scanIncludeNavigation = false, scanShowManualControls = false,
         syllableLimitFirstThree = true,
         shortenLongTileLabels = true,
+        smartSentenceFormatting = true, hideSystemNavigationBar = false,
     )
 
     private class MemoryDatabase(var contents: BackupContents) : BackupRepository {
@@ -116,6 +117,9 @@ class BackupArchiveServiceTest {
         val entries = unzip(zip)
         assertEquals(complete.mediaPaths + setOf(unused, "backup_data.json", "settings.json"), entries.keys)
         assertEquals(1, JSONObject(entries.getValue("backup_data.json").decodeToString()).getInt("schema_version"))
+        val exportedSettings = JSONObject(entries.getValue("settings.json").decodeToString())
+        assertTrue(exportedSettings.getBoolean("smartSentenceFormatting"))
+        assertFalse(exportedSettings.getBoolean("hideSystemNavigationBar"))
         assertEquals(contents.hotspots.single().wordForms,
             JSONObject(entries.getValue("backup_data.json").decodeToString())
                 .getJSONArray("vsd_hotspot").getJSONObject(0).getString("word_forms"))
@@ -155,7 +159,8 @@ class BackupArchiveServiceTest {
             }
         }
         val settings = JSONObject(BackupJson.encodeSettings(expectedSettings)).apply {
-            listOf("syllableLimitFirstThree", "shortenLongTileLabels", "scanModeEnabled", "scanIntervalMs",
+            listOf("syllableLimitFirstThree", "shortenLongTileLabels", "smartSentenceFormatting",
+                "hideSystemNavigationBar", "scanModeEnabled", "scanIntervalMs",
                 "scanMethod", "scanIncludeNavigation", "scanShowManualControls").forEach(::remove)
         }
         val entries = contents.mediaPaths.associateWith { fixture.storage.resolve(it).readBytes() } +
@@ -165,6 +170,7 @@ class BackupArchiveServiceTest {
         assertEquals(green, fixture.database.contents.folders.first { it.id == 30L }.textColor)
         val defaults = AppSettings()
         assertEquals(expectedSettings.copy(syllableLimitFirstThree = false, shortenLongTileLabels = false,
+            smartSentenceFormatting = false, hideSystemNavigationBar = true,
             scanModeEnabled = defaults.scanModeEnabled, scanIntervalMs = defaults.scanIntervalMs,
             scanMethod = defaults.scanMethod, scanIncludeNavigation = defaults.scanIncludeNavigation,
             scanShowManualControls = defaults.scanShowManualControls), fixture.settings.settings.first())
@@ -289,6 +295,15 @@ class BackupArchiveServiceTest {
         for (invalid in listOf("true", 1, JSONObject.NULL)) {
             val settings = JSONObject(BackupJson.encodeSettings(expectedSettings)).put("shortenLongTileLabels", invalid)
             assertThrows(IllegalArgumentException::class.java) { BackupJson.decodeSettings(settings.toString()) }
+        }
+    }
+
+    @Test fun sentenceFormattingAndNavigationBarSettingsRejectWrongJsonTypes() {
+        for (key in listOf("smartSentenceFormatting", "hideSystemNavigationBar")) {
+            for (invalid in listOf("true", 1, JSONObject.NULL)) {
+                val settings = JSONObject(BackupJson.encodeSettings(expectedSettings)).put(key, invalid)
+                assertThrows(IllegalArgumentException::class.java) { BackupJson.decodeSettings(settings.toString()) }
+            }
         }
     }
 

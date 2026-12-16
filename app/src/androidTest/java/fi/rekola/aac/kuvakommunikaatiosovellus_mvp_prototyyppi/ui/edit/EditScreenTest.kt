@@ -145,6 +145,28 @@ class EditScreenTest {
         assertFalse(edit.uiState.value.sessionUnlocked)
     }
 
+    @Test fun moveDialogAppendsCardToChildAndUndoReturnsItToTheGrid() {
+        val childId = runBlocking {
+            repository.insertFolder(KansioEntity(parentId = folderId, title = "Siirtokohde",
+                bgColor = -1, textColor = 0xFF000000.toInt()))
+        }
+        compose.waitUntil { edit.uiState.value.allFolders.any { it.folder.id == childId } }
+        val tile = compose.onNodeWithContentDescription("Kuvakortti: Testikortti")
+        tile.performTouchInput { longClick(durationMillis = 750) }
+        compose.onNodeWithText("Siirrä...").assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithText("Siirrä kansioon ”Muokkaustestin kansio”").assertIsNotEnabled()
+        compose.onNode(hasText("Siirtokohde") and hasAnyAncestor(isDialog())).performClick()
+        compose.onNodeWithText("Aloitussivu > Muokkaustestin kansio > Siirtokohde").assertExists()
+        compose.onNodeWithText("Siirrä kansioon ”Siirtokohde”").assertIsEnabled().performClick()
+        compose.waitUntil { !edit.uiState.value.selectionMode && edit.uiState.value.cards.isEmpty() }
+        tile.assertDoesNotExist()
+        assertEquals(childId, runBlocking { repository.observeCard(cardId).first()!!.card.folderId })
+        compose.onNodeWithText("Kumoa (1)").performClick()
+        compose.waitUntil { edit.uiState.value.cards.any { it.card.id == cardId } }
+        tile.assertIsDisplayed()
+        assertEquals(folderId, runBlocking { repository.observeCard(cardId).first()!!.card.folderId })
+    }
+
     @Test fun longPressEntersEditSelectionWithoutDeleting() {
         val tile = compose.onNodeWithContentDescription("Kuvakortti: Testikortti")
         tile.performTouchInput { longClick() }
@@ -279,9 +301,12 @@ class EditScreenTest {
         pin.performClick().assertIsFocused()
         compose.onNodeWithText("Vain aikuiselle").performTouchInput { click() }
         pin.assertIsNotFocused()
-        pin.performClick().performTextInput("0427")
+        pin.performClick().performTextInput("042")
         pin.performImeAction()
         pin.assertIsNotFocused()
+        compose.onNodeWithText("Vastaus ei ole oikein.", substring = true).assertIsDisplayed()
+        pin.performClick().performTextReplacement("0427")
+        compose.onNodeWithText("Vain aikuiselle").assertIsDisplayed()
         compose.onNodeWithText("Avaa", substring = false).performClick()
         compose.onNodeWithText("Muokkaustila", substring = false).assertIsDisplayed()
     }

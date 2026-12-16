@@ -1,5 +1,7 @@
 package fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.ui.usage
 
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.domain.FinnishSentenceComposer.Punctuation
+
 import androidx.lifecycle.ViewModelStore
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.*
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.StarterVocabulary
@@ -19,6 +21,7 @@ import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.test.*
 import org.junit.After
@@ -521,6 +524,84 @@ class UsageViewModelTest {
         assertTrue(vm.uiState.value.messageBarCards.isEmpty())
     }
 
+    @Test fun `formatted message keeps punctuation with its card and deletes it separately`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(smartSentenceFormatting = true, doubleTapBlockMs = 0)
+        runCurrent()
+        fun select(label: String) {
+            assertTrue(vm.accessibleCard(card.copy(card = card.card.copy(label = label, speechText = null))))
+            runCurrent()
+        }
+        select("hei")
+        vm.addPunctuation(Punctuation.COMMA)
+        select("Mitä kuuluu")
+        vm.addPunctuation(Punctuation.QUESTION)
+        assertEquals("Hei, mitä kuuluu?", vm.uiState.value.formattedMessage?.text)
+        vm.removeLastMessageCard()
+        assertEquals("Hei, mitä kuuluu", vm.uiState.value.formattedMessage?.text)
+        assertEquals(2, vm.uiState.value.messageItems.size)
+    }
+
+    @Test fun `smart formatting preserves the inflection selected from the word form picker`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(smartSentenceFormatting = true, doubleTapBlockMs = 0,
+            wordSupportMode = WordSupportMode.INFLECTIONS)
+        runCurrent()
+        val request = card.copy(card = card.card.copy(label = "Saisinko", speechText = null, wordForms = null))
+        val fruit = card.copy(card = card.card.copy(label = "Omena", speechText = null,
+            wordForms = """{"inflections":["omenoita"]}"""))
+        assertTrue(vm.accessibleCard(request)); runCurrent()
+        assertTrue(vm.accessibleCard(fruit)); runCurrent()
+        assertTrue(vm.accessibleWordForm("omenoita")); runCurrent()
+        assertTrue(vm.uiState.value.messageItems.last().explicitForm)
+        assertEquals("Saisinko omenoita?", vm.uiState.value.formattedMessage?.text)
+
+        vm.removeLastMessageCard()
+        runCurrent()
+        assertTrue(vm.accessibleCard(fruit)); runCurrent()
+        assertTrue(vm.accessibleWordForm("Omena")); runCurrent()
+        assertEquals("Saisinko omena?", vm.uiState.value.formattedMessage?.text)
+    }
+
+    @Test fun `unified speech highlights the card containing each reported character range`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(smartSentenceFormatting = true, doubleTapBlockMs = 0)
+        runCurrent()
+        for (label in listOf("Voitko antaa", "Omena")) {
+            assertTrue(vm.accessibleCard(card.copy(card = card.card.copy(
+                label = label, speechText = null, audioPath = null,
+            ))))
+            runCurrent()
+        }
+        vm.speakSentence()
+        runCurrent()
+        assertEquals("Voitko antaa omenan?", audio.unifiedText)
+        assertTrue(audio.sequences.isEmpty())
+        val range = requireNotNull(audio.unifiedRange)
+        range(7, 12)
+        assertEquals(0, vm.uiState.value.messagePlaybackIndex)
+        range(13, 19)
+        assertEquals(1, vm.uiState.value.messagePlaybackIndex)
+        vm.cancelMessagePlayback()
+        runCurrent()
+        assertTrue(audio.unifiedJob.isCancelled)
+        range(7, 12)
+        assertNull(vm.uiState.value.messagePlaybackIndex)
+    }
+
+    @Test fun `mixed formatted speech keeps recordings and inflects TTS cards`() = runTest(dispatcher) {
+        repository.settings.value = AppSettings(smartSentenceFormatting = true, doubleTapBlockMs = 0)
+        runCurrent()
+        val request = card.copy(card = card.card.copy(label = "Saisinko", audioPath = "audio/pyynto.m4a",
+            speechText = null))
+        val milk = card.copy(card = card.card.copy(label = "Maito", audioPath = null, speechText = null))
+        assertTrue(vm.accessibleCard(request)); runCurrent()
+        assertTrue(vm.accessibleCard(milk)); runCurrent()
+        vm.speakSentence()
+        runCurrent()
+        assertEquals("Saisinko maitoa?", vm.uiState.value.formattedMessage?.text)
+        val sequence = audio.sequences.single()
+        assertEquals(request.card.audioPath, sequence.first().audioPath)
+        assertEquals("maitoa?", sequence.last().speechText)
+    }
+
     @Test fun `overlapping pointers and double taps are blocked globally`() = runTest(dispatcher) {
         runCurrent()
         assertTrue(vm.beginPress(1))
@@ -900,6 +981,14 @@ class UsageViewModelTest {
     }
 
     private class FakeAudio : AudioFeedback {
+        var unifiedText: String? = null
+        var unifiedRange: ((Int, Int) -> Unit)? = null
+        lateinit var unifiedJob: Job
+        override suspend fun speakUnified(text: String, onRange: (Int, Int) -> Unit): Job {
+            unifiedText = text
+            unifiedRange = onRange
+            return Job().also { unifiedJob = it }
+        }
         override val state = MutableStateFlow(AudioFeedbackState())
         val spokenCards = mutableListOf<KuvakorttiEntity>()
         val folders = mutableListOf<KansioEntity>()

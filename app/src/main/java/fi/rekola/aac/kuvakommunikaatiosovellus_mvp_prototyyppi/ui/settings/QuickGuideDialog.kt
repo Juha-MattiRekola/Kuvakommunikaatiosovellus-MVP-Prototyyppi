@@ -43,14 +43,14 @@ fun QuickGuideDialog(onDismiss: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     GuideSection("Käyttötila: valitse ja kerro", { UsageIllustration() }, listOf(
                         "Paina kuvakorttia. Sana kuuluu ja kortti suurenee asetusten mukaan.",
-                        "Paina kansiota ja avaa sivu. Koti vie aloitussivulle. Takaisin palaa edelliseen kansioon.",
+                        "Avaa sivu painamalla kansiota. Talon kuva vie aloitussivulle. Kansion kuva avaa kansiovalinnan. Takaisin palaa edelliseen kansioon.",
                         "Paina tilannekuvan merkittyä aluetta. Se puhuu tai avaa kansion. Myös kuvan alla voi olla kortteja.",
                         "Viestipalkki kokoaa sanat. Paina palkkia ja kuuntele lause. Voit poistaa viimeisen sanan, tyhjentää viestin tai kääntää sen 180°. Sulje lopettaa lukunäkymän.",
-                        "Kyllä ja Ei ovat ydinsanapalkissa. Muut avaa muut ydinsanat. Ydinsanoja voi olla enintään kuusi.",
+                        "Kyllä ja Ei ovat ydinsanapalkissa. Puhekuplien kuva avaa muut ydinsanat. Ydinsanoja voi olla enintään kuusi.",
                         "Pitkien nimien lyhennys koskee vain ruudukkoa. Viestissä ja suurennuksessa koko nimi säilyy.",
                     ))
                     GuideSection("Muokkaustila: rakenna oma sanasto", { EditIllustration() }, listOf(
-                        "Lukkopainike kysyy asetetun kertolaskun, PIN-koodin tai vahvistuksen.",
+                        "Lukkopainike kysyy asetetun kertolaskun, PIN-koodin tai vahvistuksen. Oikea kertolaskuvastaus avaa muokkaustilan heti.",
                         "Pyyhkäise kolmella sormella alas ja avaa muokkaus. PIN-suojauksessa tarvitaan aina PIN-koodi.",
                         "Lisää (+) avaa kuvalähteet ja uudet kohteet omissa ryhmissään. Kirjastosi, symbolit, galleria ja kamera toimivat ilman omaa verkkopalvelua.",
                         "Tuplapainallus avaa muokkauksen. Takaisin tallentaa. Punainen Peruuta hylkää muutokset. Käännä-painike on esikatselukuvan alla.",

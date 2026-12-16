@@ -50,6 +50,58 @@ class EditViewModelTest {
     @After fun tearDown() { store.clear(); Dispatchers.resetMain() }
     private fun start() { vm.startSession(2); }
 
+    @Test fun `move picker navigates to root and shares undo with deletion`() = runTest(dispatcher) {
+        start(); runCurrent()
+        vm.toggleDeleting(); vm.selectCard(11); vm.deleteSelected(); runCurrent()
+        vm.selectCard(10); vm.selectFolder(3); vm.beginMoveSelection()
+        assertEquals(2L, vm.uiState.value.moveDestinationId)
+        vm.browseMoveDestination(3)
+        assertEquals(2L, vm.uiState.value.moveDestinationId)
+        vm.confirmMoveSelection(); runCurrent()
+        assertEquals(1, vm.uiState.value.undoCount)
+
+        vm.browseMoveDestination(1); vm.cancelMoveSelection()
+        assertEquals(setOf(10L), vm.uiState.value.selectedCards)
+        vm.beginMoveSelection(); vm.browseMoveDestination(1); vm.confirmMoveSelection(); runCurrent()
+        assertFalse(vm.uiState.value.selectionMode)
+        assertNull(vm.uiState.value.moveDestinationId)
+        assertTrue(vm.uiState.value.cards.isEmpty())
+        assertTrue(vm.uiState.value.folders.isEmpty())
+        assertEquals(2, vm.uiState.value.undoCount)
+        assertEquals(1L, repository.observeCard(10).first()!!.card.folderId)
+        assertEquals(1L, repository.observeFolder(3).first()!!.folder.parentId)
+
+        vm.undoLastChange(); runCurrent()
+        assertEquals(listOf(10L), vm.uiState.value.cards.map { it.card.id })
+        assertEquals(listOf(3L), vm.uiState.value.folders.map { it.folder.id })
+        vm.undoLastChange(); runCurrent()
+        assertEquals(listOf(10L, 11L), vm.uiState.value.cards.map { it.card.id })
+        assertEquals(0, vm.uiState.value.undoCount)
+    }
+
+    @Test fun `move picker blocks descendants and mixed VSD moves but allows hybrid cards`() = runTest(dispatcher) {
+        val folder = repository.folders.value.last()
+        repository.folders.update { rows -> rows + listOf(
+            folder.copy(folder = folder.folder.copy(id = 4, parentId = 3, title = "Alempi")),
+            folder.copy(folder = folder.folder.copy(id = 5, parentId = 1, title = "Tilannekuva", pageType = "VSD")),
+        ) }
+        start(); runCurrent()
+        vm.selectFolder(3); vm.selectCard(10); vm.beginMoveSelection()
+        assertTrue(vm.uiState.value.moveDestinationPath(4).isEmpty())
+        vm.browseMoveDestination(5)
+        assertNotNull(vm.uiState.value.moveDestinationIssue(5))
+        vm.confirmMoveSelection(); runCurrent()
+        assertEquals(0, vm.uiState.value.undoCount)
+        assertTrue(vm.uiState.value.selectionMode)
+
+        vm.cancelMoveSelection(); vm.selectFolder(3)
+        vm.beginMoveSelection(); vm.browseMoveDestination(5)
+        assertNull(vm.uiState.value.moveDestinationIssue(5))
+        vm.confirmMoveSelection(); runCurrent()
+        assertEquals(5L, repository.observeCard(10).first()!!.card.folderId)
+        assertEquals(1, vm.uiState.value.undoCount)
+    }
+
     @Test fun `typing and saving new card names does not suggest inflections`() = runTest(dispatcher) {
         start(); runCurrent()
         vm.newContent(false); vm.updateDraft { it.withLabel("Koti") }; runCurrent()
@@ -289,7 +341,7 @@ class EditViewModelTest {
         assertFalse(repository.cards.value.first { it.card.id == 11L }.card.isDeleted)
         assertTrue(repository.folders.value.first { it.folder.id == 3L }.folder.isDeleted)
         assertEquals(1, vm.uiState.value.undoCount)
-        vm.undoDeletion(); runCurrent()
+        vm.undoLastChange(); runCurrent()
         assertFalse(repository.folders.value.first { it.folder.id == 3L }.folder.isDeleted)
         assertTrue(repository.cards.value.none { it.card.isDeleted })
         assertTrue(deletedFiles.isEmpty())
@@ -374,7 +426,7 @@ class EditViewModelTest {
         vm.saveEditor(); runCurrent()
         assertEquals(1, vm.uiState.value.undoCount)
         assertEquals(1, repository.hotspots.value.count { it.isDeleted })
-        vm.undoDeletion(); runCurrent()
+        vm.undoLastChange(); runCurrent()
         assertTrue(repository.hotspots.value.none { it.isDeleted })
         assertEquals(0, vm.uiState.value.undoCount)
     }
@@ -655,10 +707,10 @@ class EditViewModelTest {
         assertTrue(deletedFiles.isEmpty())
         vm.toggleDeleting(); vm.selectFolder(3); vm.deleteSelected(); runCurrent()
         assertEquals(2, vm.uiState.value.undoCount)
-        vm.undoDeletion(); runCurrent()
+        vm.undoLastChange(); runCurrent()
         assertFalse(repository.folders.value.first { it.folder.id == 3L }.folder.isDeleted)
         assertTrue(repository.cards.value.first().card.isDeleted)
-        vm.undoDeletion(); runCurrent()
+        vm.undoLastChange(); runCurrent()
         assertTrue(repository.cards.value.none { it.card.isDeleted })
         assertEquals(0, vm.uiState.value.undoCount)
     }
@@ -701,10 +753,10 @@ class EditViewModelTest {
         start(); runCurrent()
         vm.toggleDeleting(); vm.selectCard(10); vm.deleteSelected(); runCurrent()
         repository.restoreFails = true
-        vm.undoDeletion(); runCurrent()
+        vm.undoLastChange(); runCurrent()
         assertEquals(1, vm.uiState.value.undoCount)
         repository.restoreFails = false
-        vm.undoDeletion(); runCurrent()
+        vm.undoLastChange(); runCurrent()
         assertEquals(0, vm.uiState.value.undoCount)
         repository.purgeFails = true
         var exited = false
@@ -802,6 +854,35 @@ class EditViewModelTest {
 }
 
 private class FakeEditRepository : EditRepository {
+    override suspend fun moveSelection(
+        sourceId: Long,
+        destinationId: Long,
+        folderIds: Set<Long>,
+        cardIds: Set<Long>,
+    ): ContentMoveSnapshot {
+        val movingFolders = observeChildren(sourceId).first().filter { it.folder.id in folderIds }
+        val movingCards = observeFolderCards(sourceId).first().filter { it.card.id in cardIds }
+        val newFolderOrder = (observeChildren(destinationId).first() + movingFolders)
+            .mapIndexed { index, row -> row.folder.id to index }.toMap()
+        val newCardOrder = (observeFolderCards(destinationId).first() + movingCards)
+            .mapIndexed { index, row -> row.card.id to index }.toMap()
+        moveRows(destinationId, newFolderOrder, newCardOrder)
+        return ContentMoveSnapshot(sourceId, destinationId, movingFolders.associate { it.folder.id to it.folder.sortOrder },
+            movingCards.associate { it.card.id to it.card.sortOrder })
+    }
+
+    override suspend fun undoMove(snapshot: ContentMoveSnapshot) =
+        moveRows(snapshot.sourceId, snapshot.folderPositions, snapshot.cardPositions)
+
+    private fun moveRows(parentId: Long, folderOrder: Map<Long, Int>, cardOrder: Map<Long, Int>) {
+        folders.update { rows -> rows.map { row -> folderOrder[row.folder.id]?.let {
+            row.copy(folder = row.folder.copy(parentId = parentId, sortOrder = it))
+        } ?: row } }
+        cards.update { rows -> rows.map { row -> cardOrder[row.card.id]?.let {
+            row.copy(card = row.card.copy(folderId = parentId, sortOrder = it))
+        } ?: row } }
+    }
+
     override fun observeImageReferences() = combine(cards, folders) { cards, folders ->
         cards.flatMap { row -> row.images.map { ImageReference(it.imagePath, row.card.label, row.card.isDeleted) } } +
             folders.flatMap { row -> row.images.map { ImageReference(it.imagePath, row.folder.title, row.folder.isDeleted) } +

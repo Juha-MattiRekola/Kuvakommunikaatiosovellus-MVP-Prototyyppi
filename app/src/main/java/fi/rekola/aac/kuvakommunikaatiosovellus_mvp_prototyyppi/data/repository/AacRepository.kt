@@ -5,6 +5,7 @@ import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.Ap
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.datastore.SettingsDataStore
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.AppDatabase
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.DatabaseSeeder
+import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.StarterVocabulary
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KansioEntity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvakorttiEntity
 import fi.rekola.aac.kuvakommunikaatiosovellus_mvp_prototyyppi.data.local.entity.KuvaresurssiEntity
@@ -58,6 +59,96 @@ class AacRepository(
         order(ids).forEachIndexed { index, itemId ->
             val changed = if (folder) folders.updateSortOrder(itemId, index) else cards.updateSortOrder(itemId, index)
             check(changed == 1) { "Järjestyksen tallentaminen epäonnistui." }
+        }
+    }
+
+    override suspend fun moveSelection(
+        sourceId: Long,
+        destinationId: Long,
+        folderIds: Set<Long>,
+        cardIds: Set<Long>,
+    ): ContentMoveSnapshot = transaction {
+        require(folderIds.isNotEmpty() || cardIds.isNotEmpty()) { "Valitse siirrettävät kohteet." }
+        require(sourceId != destinationId) { "Valitse toinen kansio." }
+        require(StarterVocabulary.ROOT_ID !in folderIds) { "Aloitussivua ei voi siirtää." }
+        requireMovePath(sourceId)
+        val destination = requireMovePath(destinationId, folderIds)
+        require(destination.pageType == "GRID" || (destination.pageType == "VSD" && folderIds.isEmpty())) {
+            "Tilannekuvasivulle voi siirtää vain kuvakortteja."
+        }
+
+        val movingFolders = if (folderIds.isEmpty()) emptyList() else
+            folders.orderedChildren(sourceId).filter { it.id in folderIds }
+        val movingCards = if (cardIds.isEmpty()) emptyList() else
+            cards.orderedCards(sourceId).filter { it.id in cardIds }
+        require(movingFolders.size == folderIds.size && movingCards.size == cardIds.size) {
+            "Kaikki valitut kohteet eivät enää ole tässä kansiossa."
+        }
+
+        val destinationFolders = if (movingFolders.isEmpty()) emptyList() else folders.orderedChildren(destinationId)
+        val destinationCards = if (movingCards.isEmpty()) emptyList() else cards.orderedCards(destinationId)
+        (destinationFolders + movingFolders).forEachIndexed { index, row ->
+            if (row.parentId != destinationId || row.sortOrder != index) {
+                check(folders.update(row.copy(parentId = destinationId, sortOrder = index)) == 1)
+            }
+        }
+        (destinationCards + movingCards).forEachIndexed { index, row ->
+            if (row.folderId != destinationId || row.sortOrder != index) {
+                check(cards.update(row.copy(folderId = destinationId, sortOrder = index)) == 1)
+            }
+        }
+        ContentMoveSnapshot(sourceId, destinationId, movingFolders.associate { it.id to it.sortOrder },
+            movingCards.associate { it.id to it.sortOrder },
+            destinationFolders.map { it.id to it.sortOrder }, destinationCards.map { it.id to it.sortOrder })
+    }
+
+    override suspend fun undoMove(snapshot: ContentMoveSnapshot) = transaction {
+        requireMovePath(snapshot.sourceId, snapshot.folderPositions.keys)
+        requireMovePath(snapshot.destinationId)
+        val movedFolders = snapshot.folderPositions.map { (id, order) ->
+            val row = folders.getById(id)
+            require(row != null && !row.isDeleted && row.parentId == snapshot.destinationId) {
+                "Siirretty kansio ei enää ole kohdekansiossa."
+            }
+            row.copy(parentId = snapshot.sourceId, sortOrder = order)
+        }
+        val movedCards = snapshot.cardPositions.map { (id, order) ->
+            val row = cards.getById(id)
+            require(row != null && !row.isDeleted && row.folderId == snapshot.destinationId) {
+                "Siirretty kuvakortti ei enää ole kohdekansiossa."
+            }
+            row.copy(folderId = snapshot.sourceId, sortOrder = order)
+        }
+        // Palauta myös ennen siirtoa mahdollinen alikansio VSD-hybridisivulle.
+        movedFolders.forEach { check(folders.update(it) == 1) }
+        movedCards.forEach { check(cards.update(it) == 1) }
+        // Palauta kohdekansion vanhat järjestysluvut vain, jos jäljelle jäänyttä ryhmää ei ole muutettu.
+        restoreMoveOrder(snapshot.previousDestinationFolders,
+            { folders.orderedChildren(snapshot.destinationId).map { it.id to it.sortOrder } }, folders::updateSortOrder)
+        restoreMoveOrder(snapshot.previousDestinationCards,
+            { cards.orderedCards(snapshot.destinationId).map { it.id to it.sortOrder } }, cards::updateSortOrder)
+    }
+
+    private suspend fun restoreMoveOrder(
+        previous: List<Pair<Long, Int>>,
+        readCurrent: suspend () -> List<Pair<Long, Int>>,
+        update: suspend (Long, Int) -> Int,
+    ) {
+        if (previous.indices.all { previous[it].second == it }) return
+        if (readCurrent() != previous.mapIndexed { index, (id, _) -> id to index }) return
+        previous.forEachIndexed { index, (id, order) -> if (index != order) check(update(id, order) == 1) }
+    }
+
+    private suspend fun requireMovePath(id: Long, forbiddenIds: Set<Long> = emptySet()): KansioEntity {
+        val destination = requireNotNull(folders.getById(id)) { "Kansiota ei löydy." }
+        val visited = mutableSetOf<Long>()
+        var current = destination
+        while (true) {
+            require(current.id !in forbiddenIds) { "Kansiota ei voi siirtää itseensä tai omaan alikansioonsa." }
+            require(!current.isDeleted && visited.add(current.id)) { "Kansion polku ei ole käytettävissä." }
+            if (current.id == StarterVocabulary.ROOT_ID && current.parentId == null) return destination
+            val parentId = current.parentId
+            current = requireNotNull(parentId?.let { folders.getById(it) }) { "Kansion polku ei ole käytettävissä." }
         }
     }
 

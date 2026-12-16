@@ -135,6 +135,7 @@ fun FolderTile(
     editActions: TileEditActions? = null,
     imageModifier: Modifier = Modifier,
     shortenLabel: Boolean = false,
+    imageContentScale: ContentScale = ContentScale.Crop,
 ) {
     val vsd = folder.folder.pageType == "VSD"
     AacTile(
@@ -146,6 +147,7 @@ fun FolderTile(
         showImage = true, compact = false,
         editActions = editActions,
         imageModifier = imageModifier,
+        imageContentScale = imageContentScale,
         sceneFrame = vsd,
         shortenLabel = shortenLabel,
     )
@@ -192,6 +194,7 @@ private fun AacTile(
     compact: Boolean,
     editActions: TileEditActions?,
     imageModifier: Modifier,
+    imageContentScale: ContentScale = ContentScale.Crop,
     sceneFrame: Boolean = false,
     scanningSymbol: Boolean = false,
     shortenLabel: Boolean = false,
@@ -316,7 +319,7 @@ private fun AacTile(
             } else if (showImage) BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().testTag("tile-image"),
                 contentAlignment = Alignment.Center) {
                 AacImage(images, Modifier.size(minOf(maxWidth, maxHeight)).then(imageModifier), foreground,
-                    contentScale = ContentScale.Crop, symbolPadding = 1.dp)
+                    contentScale = imageContentScale, symbolPadding = 1.dp)
             }
             if (showImage && !scanningSymbol) Spacer(Modifier.height(2.dp))
             val labelStyle = when {
